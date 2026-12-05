@@ -91,7 +91,10 @@ Rules worth knowing:
    `scripts/build_parking_snapshot.py`. Every viewport / trip area takes its
    parkings from it first (instant zones, offline), parsed by the same code as
    live Overpass data; items keep the extract date as `fetchedAt`. It never
-   overwrites newer live data (only adds missing parkings / shapes). If the
+   overwrites newer live data (only adds missing parkings / shapes); bundled
+   items carry the snapshot date, so live data restored from AsyncStorage
+   after the first merge still replaces them (`restoredEntryWins`), and a
+   server record hides its OSM twin (`osmRef`). If the
    live request fails where the snapshot covers the area, the map says it is
    showing data from that date instead of reporting an error.
 
@@ -128,10 +131,38 @@ Rules worth knowing:
   be switched off.
 * Control sizes come from `constants/ui.ts` (one height for the search row,
   one size for round buttons, one for action buttons).
-* `NearbyParkingList` ranks parkings within `NEARBY_LIST_RADIUS_M` of the user
-  (or of the map centre if the user is off-screen) by distance plus a status
-  penalty (`NEARBY_TONE_PENALTY_M`), so free ones come first without hiding a
-  much closer unknown one. **Go** = trip to that parking.
+* Browsing shows no automatic list of parkings; a **Colours** pill (bottom
+  left, above the map provider's logo, `MAP_LOGO_CLEARANCE`) shows the tones
+  on screen and opens the Map view legend.
+* Parkings are drawn only inside searched areas (`utils/searchZones.ts`): at
+  most `MAX_SEARCH_ZONES` boxes; beyond that the closest boxes are **merged,
+  never dropped**, so earlier finds never vanish from the map.
+* Render and cache limits: per-LOD budgets of native zone **overlays**
+  (`MAX_ZONE_OVERLAYS_MEDIUM` / `_HIGH` 1000; an area zone is 1 polygon, every
+  drawn line is 2 polylines, so "Lines" and two-sided kerbs cost more —
+  `zoneOverlayCost`), `MAX_POINT_MARKERS` 200 with adaptive
+  clustering (it clusters more instead of dropping markers); when in-view
+  parkings still do not fit, `ParkingLayer.onTruncated` makes the map say
+  "Zoom in to see all parkings". The memory cache holds
+  `MAX_MEMORY_PARKINGS` (6000) and evicts the farthest from the view; the
+  bundled snapshot is never evicted or persisted (it ships with the app).
+* **Recent places** (`recentPlaces` in the store, `utils/recentPlaces.ts`,
+  `components/RecentPlacesList.tsx`): searched addresses, dropped pins and
+  parkings the user committed to (preview / trip), newest first, max
+  `RECENT_PLACES_MAX`, one entry per place (same parking id, or within
+  `RECENT_DEDUPE_METERS`; two different parkings are never merged). Local
+  only; never holds a fee status.
+* The parking sheet's "Hours, rules & sources" row opens
+  `ParkingDetailsScreen`: answer card → sign warning → when it is paid → how
+  sure → how recent → sources → changes over time → report a mistake.
+* `NearbyParkingList` (driving only, the **P** button) ranks parkings by
+  distance plus a status penalty (`NEARBY_TONE_PENALTY_M`), so free ones come
+  first without hiding a much closer unknown one. **Drive** = drive there.
+* Text never leaves its control: button / pill labels use
+  `components/ButtonLabel.tsx` (one line, ellipsis, Dynamic Type capped at
+  `MAX_FONT_SCALE_CONTROL`, optional shrink-to-fit), controls use `minHeight`
+  (never a fixed `height`), tap targets ≥ `MIN_TAP_TARGET`, and the
+  destination sheet measures its own height.
 * During a trip nothing is drawn far from the destination. Within
   `NAV_PARKING_SHOW_REMAINING_M` of it (and after arrival), parkings within
   `NAV_PARKING_RADIUS_M` of the **destination** are shown. The **P** button
@@ -163,11 +194,11 @@ keep-awake while the trip runs → the trip assistant
 |---|---|---|
 | `waiting` | one-line pill: "Parking assistant · starts in X km" | — (the **P · Parking** button is always there) |
 | `searching` | one-line pill with a spinner | — |
-| `ready` | one parking: drive time, walk to destination, tier (verified / not verified / paid fallback), data confidence, why | **Drive to this parking** · Next |
+| `ready` | one parking: drive time, walk to destination, tier (verified / not verified / paid fallback), why | **Drive here** · Next |
 | `none` | one-line pill: no free parking known / data unavailable | Retry |
 | `to_parking` | compact: "To <parking>" · "N m walk to <destination>" | **Next parking** (if full) · Back to destination |
-| `arrived_parking` | "You've arrived … check the signs" + other parkings nearby | **End trip** · Full? Next parking or a chip |
-| `arrived_destination` | parking nearby (searched automatically on arrival) | **Drive to this parking** or **End trip** |
+| `arrived_parking` | "You've arrived … check the signs" + other parkings nearby | **End trip** · Next parking or a chip |
+| `arrived_destination` | parking nearby (searched automatically on arrival) | **Drive here** or **End trip** |
 
 While driving the card stays small (a one-line pill when there is nothing to
 decide); its measured height moves the car arrow and the recenter button above
@@ -186,15 +217,21 @@ Behaviour:
 * a recommendation is kept ≥ 20 s unless it becomes invalid or something is
   ≥ 90 s better; passed (2 confirmations, ≥ 60 m beyond) and skipped parkings
   never come back;
-* "Drive to this parking" / "Next parking" / "Back to destination" re-route the
+* "Drive here" / "Next parking" / "Back to destination" re-route the
   RUNNING session (`useNavigation.changeDestination`); after arrival a new
   session is started for the same trip;
 * voice: search start, the recommendation (once per parking), passed, next
   option, back to destination, GPS lost/restored, arrival (parking-specific
   text) — throttled per phrase and category; switchable without stopping
   navigation;
-* GPS: lost after 10 s without fixes (banner + voice), watcher restarted once
-  after 20 s of silence and on return from background.
+* GPS: fixes arrive about once a second even when stopped; a silent watcher is
+  probed after 4 s; "lost" only after 12 s with no fix at all (banner, voice at
+  most once per 3 min); weak GPS with hysteresis; a silent watcher is
+  restarted every 20 s. A stopped car's GPS jitter is ignored (the arrow and
+  the route line don't move); no "lost" for 10 s after returning to the app.
+* Driving against the route (U-turn) is detected from the GPS heading and
+  triggers an immediate reroute that starts in the driving direction. Only the
+  part of the route ahead of the car is drawn.
 
 All thresholds live in `constants/tripParking.ts`.
 

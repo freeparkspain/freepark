@@ -33,13 +33,19 @@ prompts.
   parking mapped as a single point is a small dot, never a "P".
 * The filter pill next to the search bar: **price**, **type** (street / car
   parks / garages), unverified free data, the stay length. Choices are
-  remembered. The list at the bottom shows a mini legend of the colours on
-  screen (tap it for the explanations).
+  remembered. The **Colours** pill (bottom left) shows a dot for each colour
+  on screen; tap it for the explanations.
+* **Recent** (tap the empty search field, like Google Maps): addresses you
+  searched, pins you dropped (long-press) and parkings you previewed or drove
+  to, newest first, with their kind and age. Tap one to go back to it; × removes
+  one, **Clear history** removes all. Stored on the phone only (never sent
+  anywhere) and without any fee status, so an old "free" is never shown.
+* **Hours, rules & sources** (link in the parking's sheet, next to "Check the
+  signs on site"): the answer to "Can I park here for free?", when it is paid,
+  how sure the data is, how recent it is, where it comes from, its history and
+  "Report a mistake".
 * **Remember where I parked**: one tap on the arrival card; the car then has
   its own marker and a button (left edge) to find it.
-* **Parking near you** (bottom of the map): the closest parkings, free ones
-  first, each with distance, kind, status and today's verdict. Tap a card to
-  see the zone; **Go** starts a trip to it straight away.
 * During a trip the map stays clean; parkings around the **destination**
   appear once ≤ 1.2 km is left. **P** (right edge, under the instruction
   banner) shows **parking near you** at any time: the map frames the car and
@@ -56,7 +62,7 @@ prompts.
    the way, and shows **one** recommendation with why it was chosen (drive
    time, walk, how reliable the "free" information is). It says it out loud
    once.
-4. **Drive to this parking** re-routes you; **Next parking** if it's full, or
+4. **Drive here** re-routes you; **Next parking** if it's full, or
    tap any other parking (a chip in the card or a zone on the map);
    **Back to destination** if you change your mind.
 5. On arrival: **End trip** — or, at the destination itself, the nearest
@@ -160,6 +166,5 @@ extension (no Docker needed).
 * `data/parkingSpots.json` and the store's `spots`/`useFilteredSpots`: the
   original static dataset, not used by the live map.
 * `hooks/useDestinationSelection.ts`, `components/SpotMarker.tsx`,
-  `components/MapLegend.tsx`, `components/LoadingOverlay.tsx`, `hooks/useLOD.ts`,
-  `components/NearbyParkingSuggestion.tsx` are not imported by the app.
+  `components/LoadingOverlay.tsx`, `hooks/useLOD.ts` are not imported by the app.
 * `parking-layer.js` is a standalone Leaflet prototype, not part of the build.
