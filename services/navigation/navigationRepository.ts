@@ -1,5 +1,12 @@
 import { LatLng } from '../../types/parking';
-import { NavigationError, NavigationRoute, RoutingConfig, RoutingProvider, ValhallaConfig } from '../../types/navigation';
+import {
+  NavigationError,
+  NavigationRoute,
+  RouteRequestOptions,
+  RoutingConfig,
+  RoutingProvider,
+  ValhallaConfig,
+} from '../../types/navigation';
 import { OsrmApiService, OsrmHttpApiService } from './osrmApiService';
 import { mapOsrmToRoute } from './osrmMapper';
 import { ValhallaApiService, ValhallaHttpApiService } from './valhallaApiService';
@@ -16,7 +23,29 @@ export interface NavigationRepository {
     origin: LatLng,
     destination: LatLng,
     signal?: AbortSignal,
+    options?: RouteRequestOptions,
   ): Promise<NavigationRoute>;
+}
+
+/**
+ * Run `attempt` with the origin heading; if the routing engine itself rejects
+ * that (a non-recoverable routing answer, e.g. no street matches the heading),
+ * retry ONCE without it. Network/timeouts (recoverable) and cancellation are
+ * not retried — a second request would only fail the same way, later.
+ */
+export async function withHeadingFallback(
+  options: RouteRequestOptions | undefined,
+  attempt: (options: RouteRequestOptions | undefined) => Promise<NavigationRoute>,
+): Promise<NavigationRoute> {
+  const hasHeading = options?.originHeadingDegrees != null;
+  try {
+    return await attempt(options);
+  } catch (err) {
+    if (!hasHeading) throw err;
+    if (err instanceof Error && err.name === 'AbortError') throw err;
+    if (err instanceof NavigationError && err.recoverable) throw err;
+    return attempt({ ...options, originHeadingDegrees: null });
+  }
 }
 
 export class OsrmNavigationRepository implements NavigationRepository {
@@ -26,10 +55,11 @@ export class OsrmNavigationRepository implements NavigationRepository {
     origin: LatLng,
     destination: LatLng,
     signal?: AbortSignal,
+    options?: RouteRequestOptions,
   ): Promise<NavigationRoute> {
     try {
-      const raw = await this.api.fetchRoute(origin, destination, signal);
-      return mapOsrmToRoute(raw);
+      return await withHeadingFallback(options, async (opts) =>
+        mapOsrmToRoute(await this.api.fetchRoute(origin, destination, signal, opts)));
     } catch (err) {
       // Preserve intentional cancellation so callers can ignore it silently.
       if (err instanceof Error && err.name === 'AbortError') throw err;
@@ -47,9 +77,11 @@ export class ValhallaNavigationRepository implements NavigationRepository {
     origin: LatLng,
     destination: LatLng,
     signal?: AbortSignal,
+    options?: RouteRequestOptions,
   ): Promise<NavigationRoute> {
     try {
-      return mapValhallaToRoute(await this.api.fetchRoute(origin, destination, signal));
+      return await withHeadingFallback(options, async (opts) =>
+        mapValhallaToRoute(await this.api.fetchRoute(origin, destination, signal, opts)));
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err;
       if (err instanceof NavigationError) throw err;

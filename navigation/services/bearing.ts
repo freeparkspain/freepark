@@ -43,7 +43,11 @@ export function stepBearing(current: number, target: number, maxStepDeg: number)
 
 /**
  * Choose the display bearing for this tick using the documented priority:
- *   1. matched route-segment bearing (when snapped to the road)
+ *   1. matched route-segment bearing (when snapped to the road) — unless a
+ *      reliable GPS heading points AGAINST that segment by more than
+ *      `oppositeHeadingDegrees` (U-turn / driving back along the route): then
+ *      the real heading wins, so the arrow never faces forward while the car
+ *      moves backwards
  *   2. reliable GPS heading (only above a speed threshold)
  *   3. bearing between the last two matched positions (if moved enough)
  *   4. the last stable bearing (e.g. while stationary)
@@ -58,10 +62,12 @@ export function resolveTravelBearing(params: {
   currentMatched: LatLng;
   lastStable: number;
   minReliableSpeedMps: number;
+  /** Omit to always trust the segment while snapped (legacy behaviour). */
+  oppositeHeadingDegrees?: number;
 }): number {
   const {
     snapped, segmentBearing: segB, gpsBearing, speedMps,
-    prevMatched, currentMatched, lastStable, minReliableSpeedMps,
+    prevMatched, currentMatched, lastStable, minReliableSpeedMps, oppositeHeadingDegrees,
   } = params;
 
   const moving = speedMps != null && speedMps >= minReliableSpeedMps;
@@ -69,8 +75,12 @@ export function resolveTravelBearing(params: {
   // Stationary: hold the last stable heading (don't spin in place).
   if (!moving && !snapped) return lastStable;
 
+  const gpsOpposesSegment =
+    moving && gpsBearing != null && oppositeHeadingDegrees != null &&
+    Math.abs(shortestBearingDelta(segB, gpsBearing)) > oppositeHeadingDegrees;
+
   let candidate: number;
-  if (snapped) {
+  if (snapped && !gpsOpposesSegment) {
     candidate = segB;
   } else if (moving && gpsBearing != null) {
     candidate = gpsBearing;

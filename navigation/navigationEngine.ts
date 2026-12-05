@@ -4,9 +4,12 @@ import {
   NavigationProgress,
   NavigationRoute,
   NavigationStep,
+  WrongWayConfig,
 } from '../types/navigation';
 import { haversineDistance } from '../utils/geo';
-import { cumulativeDistances, projectOnPath } from './geometry';
+import { PROGRESS_CONTINUITY_WEIGHT, WRONG_WAY_CONFIG } from '../constants/navigation';
+import { cumulativeDistances, projectOnPath, projectOnPathWindow } from './geometry';
+import { headingOpposesNearbyRoute } from './services/wrongWay';
 
 // ─── NavigationEngine (pure, framework-free) ──────────────────────────────────
 // Given a route + config, turns a raw GPS position into everything the UI and
@@ -27,6 +30,7 @@ export class NavigationEngine {
   constructor(
     private readonly route: NavigationRoute,
     private readonly config: NavigationConfig,
+    private readonly wrongWayConfig: WrongWayConfig = WRONG_WAY_CONFIG,
   ) {
     this.cumPoints = cumulativeDistances(route.points);
     this.destination = route.points[route.points.length - 1];
@@ -48,9 +52,41 @@ export class NavigationEngine {
    * forward-only progress: pass the previous tick's travelled distance so a
    * momentary GPS snap onto an earlier parallel segment can't rewind the
    * maneuver sequence.
+   *
+   * `reliableHeadingDegrees` (optional) is the GPS course when it can be trusted
+   * (see wrongWay.reliableHeading). It feeds `headingOpposesRoute`: a car that
+   * turned around is still ON the route line, so distance alone never marks it
+   * off-route — its heading does.
+   *
+   * `anchorMeters` (optional, default `minTravelledMeters`) is where the car was
+   * last matched along the route (the previous `matchedAlongMeters`). The car
+   * is projected — and its heading compared — only within a window around it,
+   * so another pass over the same street, or a parallel one-way street, is not
+   * mistaken for the car's position. Falls back to the whole route when nothing
+   * in the window is within the off-route distance, and — via
+   * `sinceLastFixMs` — after a GPS gap longer than `gpsGapFallbackAfterMs`
+   * (tunnel): the car may then be far ahead, and a parallel opposite leg inside
+   * the old window must not be taken for its position (spurious wrong-way).
    */
-  computeProgress(location: LatLng, minTravelledMeters = 0): NavigationProgress {
-    const proj = projectOnPath(location, this.route.points, this.cumPoints);
+  computeProgress(
+    location: LatLng,
+    minTravelledMeters = 0,
+    reliableHeadingDegrees: number | null = null,
+    anchorMeters: number = minTravelledMeters,
+    sinceLastFixMs: number | null = null,
+  ): NavigationProgress {
+    const w = this.wrongWayConfig;
+    const afterGap = sinceLastFixMs !== null && sinceLastFixMs > w.gpsGapFallbackAfterMs;
+    const windowed = afterGap ? null : projectOnPathWindow(
+      location, this.route.points, this.cumPoints,
+      anchorMeters - w.progressWindowBehindMeters,
+      anchorMeters + w.progressWindowAheadMeters,
+      anchorMeters,
+      PROGRESS_CONTINUITY_WEIGHT,
+    );
+    const proj = windowed && windowed.distanceMeters <= this.config.offRouteThresholdMeters
+      ? windowed
+      : projectOnPath(location, this.route.points, this.cumPoints);
     const travelled = Math.max(proj.alongMeters, minTravelledMeters);
 
     const total = this.route.totalDistanceMeters;
@@ -69,6 +105,10 @@ export class NavigationEngine {
     const hasArrived = straightToDestination <= this.config.destinationArrivalRadiusMeters;
 
     const isOffRoute = proj.distanceMeters > this.config.offRouteThresholdMeters;
+    const headingOpposesRoute = headingOpposesNearbyRoute(
+      this.route.points, location, reliableHeadingDegrees, w,
+      { cumulative: this.cumPoints, anchorMeters: proj.alongMeters },
+    );
 
     return {
       currentStepIndex,
@@ -81,6 +121,8 @@ export class NavigationEngine {
       travelledMeters:          travelled,
       isOffRoute,
       hasArrived,
+      headingOpposesRoute,
+      matchedAlongMeters:       proj.alongMeters,
     };
   }
 

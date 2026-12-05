@@ -88,6 +88,31 @@ export interface NavigationProgress {
   travelledMeters:           number;
   isOffRoute:                boolean;
   hasArrived:                boolean;
+  /**
+   * True when a RELIABLE GPS heading points against every nearby part of the
+   * route (U-turn / driving back along the route); false when it agrees with
+   * one; null when there is no reliable heading or no route nearby.
+   */
+  headingOpposesRoute:       boolean | null;
+  /**
+   * Along-route position of the car's projection (NOT forward-only like
+   * travelledMeters) — pass it back as the next sample's anchor so the
+   * search window follows the car, also backwards during a U-turn.
+   */
+  matchedAlongMeters:        number;
+}
+
+/** The navigation hook's single wrong-way decision for one GPS sample. */
+export interface RouteHeadingVerdict {
+  /** This sample's reliable heading opposes the route (null = no opinion). */
+  opposesRoute: boolean | null;
+  /** Debounced: the car is driving against the route. */
+  wrongWay:     boolean;
+}
+
+/** A GPS sample as published by useNavigation, with its route-heading verdict. */
+export interface NavigationLocation extends LocationSample {
+  routeHeading?: RouteHeadingVerdict;
 }
 
 // ─── State machine ────────────────────────────────────────────────────────────
@@ -153,6 +178,49 @@ export interface NavigationConfig {
   maxUsableAccuracyMeters:       number;
 }
 
+/** Per-request routing hints (all optional — providers ignore what they can't use). */
+export interface RouteRequestOptions {
+  /**
+   * Direction the car is currently travelling (degrees, 0 = north). When set,
+   * the route should start in this direction instead of asking for a U-turn.
+   */
+  originHeadingDegrees?: number | null;
+}
+
+/** Wrong-way (U-turn) detection — see navigation/services/wrongWay.ts. */
+export interface WrongWayConfig {
+  /** Heading vs route-direction difference above which the car drives "against" the route. */
+  oppositeHeadingDegrees: number;
+  /**
+   * …and below this the car counts as following the route again. Between the
+   * two (e.g. mid-U-turn or in a bend) a sample neither confirms nor clears.
+   */
+  alignedHeadingDegrees:  number;
+  /** GPS course is trusted for wrong-way decisions only at or above this speed (m/s). */
+  minSpeedMps:            number;
+  /** Consecutive opposing samples before wrong-way is declared… */
+  enterSamples:           number;
+  /** …and consecutive agreeing samples before it is cleared again. */
+  exitSamples:            number;
+  /** Route parts within this distance of the car are compared with its heading… */
+  nearbyRouteRadiusMeters: number;
+  /**
+   * …and only those within this along-route window around the car's current
+   * progress (behind / ahead), so a parallel one-way street or an earlier pass
+   * over the same street can't mask a U-turn.
+   */
+  progressWindowBehindMeters: number;
+  progressWindowAheadMeters:  number;
+  /** Gap since the previous GPS fix after which the window is not used. */
+  gpsGapFallbackAfterMs:      number;
+  /**
+   * Route matching: a segment whose direction opposes a reliable heading is
+   * treated as this many metres further away, so the matcher prefers the leg
+   * the car is really driving on where the route overlaps itself.
+   */
+  opposingSegmentPenaltyMeters: number;
+}
+
 // ─── Vehicle tracking / camera (car marker feature) ───────────────────────────
 
 /** Result of matching a raw GPS point onto the active route. */
@@ -164,6 +232,12 @@ export interface MatchedLocation {
   routeProgressMeters:     number;
   bearing:                 number;
   isSnappedToRoute:        boolean;
+  /**
+   * Where the drawn route line is cut (along-route metres): the progress at
+   * which the arrow's current glide STARTED, never moving backwards except
+   * when driving the wrong way or on a new route. Set by useCarTracking.
+   */
+  displayProgressMeters?:  number;
 }
 
 export type NavigationCameraMode = 'following' | 'free' | 'overview';

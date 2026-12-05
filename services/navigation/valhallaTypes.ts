@@ -42,4 +42,8 @@ export interface ValhallaLocation {
   lat:  number;
   lon:  number;
   type: 'break' | 'through' | 'via' | 'break_through';
+  /** Preferred direction of travel at this location (degrees, 0 = north). */
+  heading?:           number;
+  /** How far (degrees) a street may deviate from `heading` and still match. */
+  heading_tolerance?: number;
 }

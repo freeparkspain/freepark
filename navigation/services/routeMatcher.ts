@@ -1,8 +1,10 @@
 import { LatLng } from '../../types/parking';
-import { CarTrackingConfig, MatchedLocation } from '../../types/navigation';
+import { CarTrackingConfig, MatchedLocation, WrongWayConfig } from '../../types/navigation';
 import { haversineDistance } from '../../utils/geo';
-import { projectOnSegment } from '../geometry';
+import { continuityCost, projectOnSegment } from '../geometry';
 import { segmentBearing } from './bearing';
+import { headingOpposes } from './wrongWay';
+import { PROGRESS_CONTINUITY_WEIGHT } from '../../constants/navigation';
 
 // ─── Route matcher (pure, framework-free) ─────────────────────────────────────
 // Snaps a raw GPS point onto the active route so the car stays on the road,
@@ -55,18 +57,36 @@ export function positionAtDistance(
   };
 }
 
+export interface MatchOptions {
+  /** RELIABLE GPS course (see wrongWay.reliableHeading); null = unknown. */
+  headingDegrees?: number | null;
+  /** Thresholds used together with `headingDegrees`. */
+  wrongWay?: Pick<WrongWayConfig, 'oppositeHeadingDegrees' | 'opposingSegmentPenaltyMeters'>;
+  /**
+   * The car is driving against the route (confirmed wrong-way): follow its real
+   * progress backwards instead of holding it, so matching resumes at the right
+   * place once it turns back into the route direction.
+   */
+  allowBackward?: boolean;
+}
+
 /**
  * Match `raw` onto the route.
  * - Windowed search around `prev.segmentIndex` (falls back to full route on first match).
+ * - With a reliable heading, segments pointing against it are penalised, so on
+ *   a route that uses the same street in both directions the leg the car is
+ *   really driving wins.
  * - Snaps only within `maximumSnapDistanceMeters` (else keeps the raw position).
  * - Rejects large backward jumps (holds previous progress) to prevent snapping
- *   to an earlier part of the route on parallel/overlapping roads.
+ *   to an earlier part of the route on parallel/overlapping roads — unless
+ *   `allowBackward` (wrong-way driving) is set.
  */
 export function matchToRoute(
   index: RouteIndex,
   raw: LatLng,
   prev: PrevMatch | null,
   config: CarTrackingConfig,
+  options: MatchOptions = {},
 ): MatchedLocation {
   const { coords, cumulative } = index;
   const lastSeg = coords.length - 2;
@@ -97,14 +117,30 @@ export function matchToRoute(
     ? Math.min(lastSeg, usablePrev.segmentIndex + config.searchSegmentsAhead)
     : lastSeg;
 
+  const heading = options.headingDegrees ?? null;
+  const wrongWay = options.wrongWay ?? null;
+
   let bestI = startSeg;
   let bestT = 0;
   let bestSnap = coords[startSeg];
   let bestDist = Infinity;
+  let bestCost = Infinity;
 
   for (let i = startSeg; i <= endSeg; i++) {
     const proj = projectOnSegment(raw, coords[i], coords[i + 1]);
-    if (proj.distanceMeters < bestDist) {
+    const opposing = heading !== null && wrongWay !== null &&
+      cumulative[i + 1] > cumulative[i] &&
+      headingOpposes(heading, segmentBearing(coords[i], coords[i + 1]), wrongWay.oppositeHeadingDegrees);
+    // Continuity: where the route uses the same street twice with identical
+    // geometry, prefer the pass nearest (along the route) to the last match.
+    const along = cumulative[i] + proj.t * (cumulative[i + 1] - cumulative[i]);
+    const continuity = usablePrev
+      ? continuityCost(along, usablePrev.progressMeters, PROGRESS_CONTINUITY_WEIGHT)
+      : 0;
+    const cost = proj.distanceMeters + continuity +
+      (opposing && wrongWay ? wrongWay.opposingSegmentPenaltyMeters : 0);
+    if (cost < bestCost) {
+      bestCost = cost;
       bestDist = proj.distanceMeters;
       bestI = i;
       bestT = proj.t;
@@ -121,6 +157,7 @@ export function matchToRoute(
   // of snapping to an earlier, parallel part of the route.
   if (
     usablePrev &&
+    !options.allowBackward &&
     progress < usablePrev.progressMeters - config.maximumBackwardProgressMeters
   ) {
     const held = positionAtDistance(index, usablePrev.progressMeters);

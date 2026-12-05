@@ -2,22 +2,27 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated } from 'react-native';
 import { AnimatedRegion } from 'react-native-maps';
 import { LatLng } from '../types/parking';
-import { LocationSample, MatchedLocation } from '../types/navigation';
+import { MatchedLocation, NavigationLocation } from '../types/navigation';
 import { haversineDistance } from '../utils/geo';
 import {
   CAR_ANIMATION_CONFIG,
   CAR_TRACKING_CONFIG,
   NAVIGATION_CAMERA_CONFIG,
+  WRONG_WAY_CONFIG,
 } from '../constants/navigation';
 import {
   buildRouteIndex,
-  matchToRoute,
   PrevMatch,
   RouteIndex,
 } from '../navigation/services/routeMatcher';
-import { normalizeBearing, resolveTravelBearing, shortestBearingDelta } from '../navigation/services/bearing';
+import { normalizeBearing, shortestBearingDelta } from '../navigation/services/bearing';
 import { computeAnimationDurationMs, isLargeJump } from '../navigation/services/carAnimation';
 import { isValidCoordinate } from '../navigation/services/routeValidator';
+import {
+  glideStartProgress,
+  nextRouteCutProgress,
+  resolveCarDisplay,
+} from '../navigation/services/carDisplay';
 
 // ─── useCarTracking ───────────────────────────────────────────────────────────
 // Turns raw GPS samples into a smoothly moving, route-snapped, correctly-rotated
@@ -35,7 +40,8 @@ export interface UseCarTrackingResult {
 }
 
 export function useCarTracking(
-  rawLocation: LocationSample | null,
+  /** From useNavigation: carries the single wrong-way verdict (`routeHeading`). */
+  rawLocation: NavigationLocation | null,
   routeCoordinates: LatLng[],
   navigationActive: boolean,
 ): UseCarTrackingResult {
@@ -57,6 +63,8 @@ export function useCarTracking(
   const initializedRef     = useRef(false);
   const moveAnimRef        = useRef<Animated.CompositeAnimation | null>(null);
   const routeIndexOwnerRef = useRef<RouteIndex | null>(null);
+  // Where the drawn route is cut (monotonic, at the arrow's glide start).
+  const routeCutRef        = useRef<number | null>(null);
 
   const [matchedLocation, setMatchedLocation] = useState<MatchedLocation | null>(null);
   const [carPosition, setCarPosition]         = useState<LatLng | null>(null);
@@ -72,6 +80,7 @@ export function useCarTracking(
       moveAnimRef.current?.stop();
       prevMatchRef.current = null;
       prevMatchedPosRef.current = null;
+      routeCutRef.current = null;
       routeIndexOwnerRef.current = routeIndex;
     }
     if (!navigationActive || !rawLocation || !routeIndex) return;
@@ -84,19 +93,18 @@ export function useCarTracking(
 
     const ts  = rawLocation.timestampMs;
 
-    const match  = matchToRoute(routeIndex, raw, prevMatchRef.current, CAR_TRACKING_CONFIG);
-    const target = match.matchedPosition;
-
-    // ── Bearing (priority: segment → GPS → between-matched → last stable) ──────
-    const bearing = resolveTravelBearing({
-      snapped:             match.isSnappedToRoute,
-      segmentBearing:      match.bearing,
-      gpsBearing:          rawLocation.bearingDegrees,
-      speedMps:            rawLocation.speedMps,
-      prevMatched:         prevMatchedPosRef.current,
-      currentMatched:      target,
-      lastStable:          displayedBearingRef.current,
-      minReliableSpeedMps: CAR_TRACKING_CONFIG.minReliableSpeedMps,
+    // Match + wrong-way decision (pure, see navigation/services/carDisplay.ts).
+    // Driving against the route (U-turn) → the arrow follows the REAL position
+    // and heading instead of sliding backwards along the route facing forward.
+    const { match, target, bearing, wrongWay } = resolveCarDisplay({
+      routeIndex,
+      sample:        rawLocation,
+      verdict:       rawLocation.routeHeading ?? null,
+      prevMatch:     prevMatchRef.current,
+      prevMatched:   prevMatchedPosRef.current,
+      lastStableBearing: displayedBearingRef.current,
+      tracking:      CAR_TRACKING_CONFIG,
+      wrongWayConfig: WRONG_WAY_CONFIG,
     });
 
     // ── Smooth movement (retarget latest; teleport on large gaps) ─────────────
@@ -104,7 +112,8 @@ export function useCarTracking(
     const dist = from ? haversineDistance(from, target) : Infinity;
     const dt   = lastTsRef.current != null ? ts - lastTsRef.current : 0;
 
-    if (!initializedRef.current || isLargeJump(dist, CAR_ANIMATION_CONFIG)) {
+    const teleport = !initializedRef.current || isLargeJump(dist, CAR_ANIMATION_CONFIG);
+    if (teleport) {
       moveAnimRef.current?.stop();
       animatedCoordinate.setValue({
         latitude: target.latitude, longitude: target.longitude,
@@ -145,13 +154,22 @@ export function useCarTracking(
       setCarBearing(displayedBearingRef.current);
     }
 
+    // ── Route cut: where the glide starts, never backwards (unless wrong-way) ──
+    routeCutRef.current = nextRouteCutProgress({
+      previousCut:   routeCutRef.current,
+      glideStart:    glideStartProgress(routeIndex, prevMatchRef.current, from, CAR_TRACKING_CONFIG),
+      target:        match.routeProgressMeters,
+      teleported:    teleport,
+      allowBackward: wrongWay,
+    });
+
     // ── Commit refs + throttled state ─────────────────────────────────────────
     prevMatchRef.current      = { progressMeters: match.routeProgressMeters, segmentIndex: match.routeSegmentIndex };
     prevMatchedPosRef.current = target;
     displayedPosRef.current   = target;
     lastTsRef.current         = ts;
 
-    setMatchedLocation(match);
+    setMatchedLocation({ ...match, displayProgressMeters: routeCutRef.current });
     setCarPosition((prev) =>
       !prev || haversineDistance(prev, target) >= NAVIGATION_CAMERA_CONFIG.minimumPositionUpdateMeters
         ? target
@@ -166,6 +184,7 @@ export function useCarTracking(
     rotation.stopAnimation();
     prevMatchRef.current = null;
     prevMatchedPosRef.current = null;
+    routeCutRef.current = null;
     displayedPosRef.current = null;
     displayedBearingRef.current = 0;
     lastTsRef.current = null;

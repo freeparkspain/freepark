@@ -1,5 +1,7 @@
 import { LatLng } from '../../types/parking';
-import { NavigationError, RoutingConfig } from '../../types/navigation';
+import { NavigationError, RouteRequestOptions, RoutingConfig } from '../../types/navigation';
+import { ROUTING_HEADING_CONFIG } from '../../constants/navigation';
+import { normalizeBearing } from '../../navigation/services/bearing';
 import { OsrmRouteResponse } from './osrmTypes';
 
 // ─── OSRM HTTP client ─────────────────────────────────────────────────────────
@@ -12,19 +14,43 @@ export interface OsrmApiService {
     origin: LatLng,
     destination: LatLng,
     signal?: AbortSignal,
+    options?: RouteRequestOptions,
   ): Promise<OsrmRouteResponse>;
+}
+
+/**
+ * Error for a non-OK OSRM HTTP status. OSRM answers a request it cannot serve
+ * (NoSegment — no street matches the origin bearing —, InvalidValue,
+ * InvalidQuery, NoRoute) with 400 (422 from some proxies): that is the routing
+ * engine's ANSWER, so it is non-recoverable (and lets the heading fallback
+ * retry without the bearing). Everything else (404 misconfigured URL, 429 rate
+ * limit, 5xx) is treated as transient.
+ */
+const OSRM_REJECTION_STATUSES: readonly number[] = [400, 422];
+
+export function osrmHttpError(status: number): NavigationError {
+  const transient = !OSRM_REJECTION_STATUSES.includes(status);
+  return transient
+    ? new NavigationError(`Routing server error (${status})`, true)
+    : new NavigationError('The routing server rejected the request', false);
 }
 
 export function buildOsrmRouteUrl(
   config: RoutingConfig,
   origin: LatLng,
   destination: LatLng,
+  options: RouteRequestOptions = {},
 ): string {
   const coordinates =
     `${origin.longitude},${origin.latitude};` +
     `${destination.longitude},${destination.latitude}`;
+  const heading = options.originHeadingDegrees;
+  // OSRM: one `bearing,range` per coordinate; empty = no constraint.
+  const bearings = heading != null && Number.isFinite(heading)
+    ? `&bearings=${Math.round(normalizeBearing(heading)) % 360},${ROUTING_HEADING_CONFIG.osrmBearingRangeDegrees};`
+    : '';
   return `${config.baseUrl}/route/v1/driving/${coordinates}` +
-    '?overview=full&geometries=polyline6&steps=true&alternatives=3';
+    '?overview=full&geometries=polyline6&steps=true&alternatives=3' + bearings;
 }
 
 export class OsrmHttpApiService implements OsrmApiService {
@@ -34,9 +60,10 @@ export class OsrmHttpApiService implements OsrmApiService {
     origin: LatLng,
     destination: LatLng,
     signal?: AbortSignal,
+    options?: RouteRequestOptions,
   ): Promise<OsrmRouteResponse> {
     // OSRM expects longitude,latitude — the OPPOSITE of Google's lat,lng.
-    const url = buildOsrmRouteUrl(this.config, origin, destination);
+    const url = buildOsrmRouteUrl(this.config, origin, destination, options);
 
     // Combine an internal timeout with any caller-provided abort signal, so a
     // reroute superseding an in-flight request cancels it immediately.
@@ -67,9 +94,7 @@ export class OsrmHttpApiService implements OsrmApiService {
       signal?.removeEventListener('abort', onExternalAbort);
     }
 
-    if (!response.ok) {
-      throw new NavigationError(`Routing server error (${response.status})`, true);
-    }
+    if (!response.ok) throw osrmHttpError(response.status);
 
     try {
       return (await response.json()) as OsrmRouteResponse;

@@ -1,5 +1,6 @@
 import { LatLng } from '../types/parking';
 import { haversineDistance } from '../utils/geo';
+import { PROGRESS_BACKWARD_COST_FACTOR } from '../constants/navigation';
 
 // ─── Route geometry math (pure) ───────────────────────────────────────────────
 // Local equirectangular projection to metres for point-to-segment work: for the
@@ -107,4 +108,45 @@ export function projectOnPath(
   }
 
   return best!;
+}
+
+/**
+ * Cost (metres) of a candidate `alongMeters` away from the expected progress
+ * `anchorMeters`: `weight` per metre forwards, PROGRESS_BACKWARD_COST_FACTOR ×
+ * that per metre backwards (see constants/navigation.ts).
+ */
+export function continuityCost(alongMeters: number, anchorMeters: number, weight: number): number {
+  const delta = alongMeters - anchorMeters;
+  return weight * (delta >= 0 ? delta : -delta * PROGRESS_BACKWARD_COST_FACTOR);
+}
+
+/**
+ * Project `p` onto the part of the polyline between `fromMeters` and `toMeters`
+ * along it, preferring the candidate closest along the route to `anchorMeters`:
+ * cost = distance + continuityCost(along, anchor) (backwards costs more). Where a route uses the
+ * same street twice (identical geometry) this picks the pass the car is on
+ * instead of the first one. null when no segment lies in the window.
+ */
+export function projectOnPathWindow(
+  p: LatLng,
+  points: LatLng[],
+  cumulative: number[],
+  fromMeters: number,
+  toMeters: number,
+  anchorMeters: number,
+  continuityWeight: number,
+): ProjectionResult | null {
+  let best: ProjectionResult | null = null;
+  let bestCost = Infinity;
+  for (let i = 0; i < points.length - 1; i++) {
+    if (cumulative[i + 1] < fromMeters || cumulative[i] > toMeters) continue;
+    const { snapped, t, distanceMeters } = projectOnSegment(p, points[i], points[i + 1]);
+    const alongMeters = cumulative[i] + t * (cumulative[i + 1] - cumulative[i]);
+    const cost = distanceMeters + continuityCost(alongMeters, anchorMeters, continuityWeight);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = { segmentIndex: i, t, snapped, distanceMeters, alongMeters };
+    }
+  }
+  return best;
 }

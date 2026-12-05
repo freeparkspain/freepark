@@ -50,18 +50,40 @@ export const TRIP_PARKING_CONFIG: TripParkingConfig = {
   maxRoutePoints:              400,
 };
 
-/** GPS health thresholds during navigation. */
+/** GPS health thresholds during navigation (see navigation/gpsHealth.ts). */
 export const GPS_HEALTH_CONFIG = {
-  /** No fix for this long → "GPS signal lost". */
-  lostAfterMs:            10_000,
-  /** Accuracy worse than this → "weak GPS". */
+  /**
+   * No fix (watcher OR liveness probe) for this long → "GPS signal lost".
+   * The watcher delivers ~1 Hz even when stationary (distanceInterval 0) and
+   * silent periods are probed first, so this only fires on a real loss
+   * (tunnel, permission revoked, dead watcher whose probe also fails).
+   */
+  lostAfterMs:            12_000,
+  /** Accuracy worse than this (for weakEnterMs) → "weak GPS". */
   weakAccuracyMeters:     50,
+  /** …and back to "ok" only once accuracy is this good (hysteresis). */
+  weakRecoverAccuracyMeters: 35,
+  /** Accuracy must stay bad this long before "weak" is shown… */
+  weakEnterMs:            4_000,
+  /** …and good this long before it is cleared (no flicker). */
+  weakExitMs:             4_000,
   /** How often the watchdog checks. */
   checkIntervalMs:        2_000,
+  /** Watcher silent this long → ask the OS for one fix (cheap liveness probe). */
+  probeAfterSilenceMs:    4_000,
+  /** Minimum gap between two liveness probes. */
+  probeIntervalMs:        4_000,
   /** After returning from background, restart the watcher if no fix within this. */
   resumeGraceMs:          4_000,
-  /** While in the foreground: restart a silent watcher after this long without fixes. */
-  restartWatchAfterLostMs: 20_000,
+  /**
+   * After returning from background, silence is not reported as "lost" for
+   * this long — covers resumeGraceMs plus the restarted watcher's first fix.
+   */
+  resumeLostGraceMs:      10_000,
+  /** While in the foreground: restart a silent watcher after this long without watcher fixes. */
+  restartWatchAfterSilenceMs: 20_000,
+  /** "GPS signal lost" is spoken at most once per this window (flicker-proof). */
+  lostVoiceCooldownMs:    180_000,
 } as const;
 
 /** Spoken-event pacing. */

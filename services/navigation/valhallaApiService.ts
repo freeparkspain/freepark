@@ -1,5 +1,7 @@
 import { LatLng } from '../../types/parking';
-import { NavigationError, ValhallaConfig } from '../../types/navigation';
+import { NavigationError, RouteRequestOptions, ValhallaConfig } from '../../types/navigation';
+import { ROUTING_HEADING_CONFIG } from '../../constants/navigation';
+import { normalizeBearing } from '../../navigation/services/bearing';
 import { ValhallaLocation, ValhallaRouteResponse } from './valhallaTypes';
 
 // ─── Valhalla HTTP client (self-hosted routing) ───────────────────────────────
@@ -8,13 +10,30 @@ import { ValhallaLocation, ValhallaRouteResponse } from './valhallaTypes';
 // so 4xx bodies are returned rather than thrown here.
 
 export interface ValhallaApiService {
-  fetchRoute(origin: LatLng, destination: LatLng, signal?: AbortSignal): Promise<ValhallaRouteResponse>;
+  fetchRoute(
+    origin: LatLng,
+    destination: LatLng,
+    signal?: AbortSignal,
+    options?: RouteRequestOptions,
+  ): Promise<ValhallaRouteResponse>;
   status(signal?: AbortSignal): Promise<boolean>;
 }
 
-export function buildValhallaRouteRequest(config: ValhallaConfig, origin: LatLng, destination: LatLng): string {
+export function buildValhallaRouteRequest(
+  config: ValhallaConfig,
+  origin: LatLng,
+  destination: LatLng,
+  options: RouteRequestOptions = {},
+): string {
+  const start: ValhallaLocation = { lat: origin.latitude, lon: origin.longitude, type: 'break' };
+  const heading = options.originHeadingDegrees;
+  if (heading != null && Number.isFinite(heading)) {
+    // Start in the direction the car is already driving (no U-turn route).
+    start.heading = Math.round(normalizeBearing(heading)) % 360; // 359.6 → 0, not 360
+    start.heading_tolerance = ROUTING_HEADING_CONFIG.valhallaHeadingToleranceDegrees;
+  }
   const locations: ValhallaLocation[] = [
-    { lat: origin.latitude, lon: origin.longitude, type: 'break' },
+    start,
     { lat: destination.latitude, lon: destination.longitude, type: 'break' },
   ];
   return JSON.stringify({
@@ -53,11 +72,16 @@ export class ValhallaHttpApiService implements ValhallaApiService {
     }
   }
 
-  async fetchRoute(origin: LatLng, destination: LatLng, signal?: AbortSignal): Promise<ValhallaRouteResponse> {
+  async fetchRoute(
+    origin: LatLng,
+    destination: LatLng,
+    signal?: AbortSignal,
+    options?: RouteRequestOptions,
+  ): Promise<ValhallaRouteResponse> {
     const response = await this.request('/route', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: buildValhallaRouteRequest(this.config, origin, destination),
+      body: buildValhallaRouteRequest(this.config, origin, destination, options),
     }, signal);
     if (response.status >= 500) {
       throw new NavigationError(`Routing server error (${response.status})`, true);

@@ -5,7 +5,9 @@ import { NavigationConfig } from '../types/navigation';
 // storms. Rules:
 //   • off-route must be confirmed by N consecutive samples (not a single blip);
 //   • a cooldown must have elapsed since the last reroute;
-//   • being back on-route resets the confirmation streak.
+//   • being back on-route resets the confirmation streak;
+//   • an off-route that is ALREADY confirmed elsewhere (debounced wrong-way
+//     driving) skips the streak — only the cooldown applies.
 // The "only one request in flight" guard lives in the hook (it owns the async);
 // this object is pure and unit-testable with an injected clock.
 
@@ -15,8 +17,12 @@ export class RerouteController {
 
   constructor(private readonly config: NavigationConfig) {}
 
-  /** Call once per GPS sample. Returns true when a reroute should start now. */
-  update(isOffRoute: boolean, nowMs: number): boolean {
+  /**
+   * Call once per GPS sample. Returns true when a reroute should start now.
+   * @param confirmed the off-route verdict was already debounced by the caller
+   *   (e.g. WrongWayDetector) — don't wait for another streak.
+   */
+  update(isOffRoute: boolean, nowMs: number, confirmed = false): boolean {
     if (!isOffRoute) {
       this.consecutiveOffRoute = 0;
       return false;
@@ -24,7 +30,7 @@ export class RerouteController {
 
     this.consecutiveOffRoute++;
 
-    if (this.consecutiveOffRoute < this.config.offRouteConfirmationsRequired) {
+    if (!confirmed && this.consecutiveOffRoute < this.config.offRouteConfirmationsRequired) {
       return false;
     }
     if (nowMs - this.lastRerouteAtMs < this.config.rerouteCooldownMillis) {
