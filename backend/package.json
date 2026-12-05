@@ -28,7 +28,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8",
     "@electric-sql/pglite-postgis": "0.2.8",
-    "@types/node": "24.19.0",
+    "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
