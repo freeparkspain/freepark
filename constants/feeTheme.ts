@@ -68,3 +68,49 @@ export const FEE_FILTER_LABELS = {
   conditional: 'Free at times',
   paid:        'Paid',
 } as const;
+
+/** What each colour means, in the same words everywhere (Map view legend,
+ *  the details screen's answer card). Never claims a space is available. */
+export interface ToneExplanation {
+  title:    string;
+  text:     string;
+  /** Second sentence for statuses that must not be read as free. */
+  caution?: string;
+}
+
+export const TONE_EXPLANATIONS: Readonly<Record<ParkingTone, ToneExplanation>> = {
+  free:        { title: 'Free — verified', text: 'An official source, a recent survey, a moderator or several user reports confirm it.' },
+  likely:      { title: 'Free — not verified', text: 'One source says free; nobody has confirmed it. Check the signs.' },
+  conditional: { title: 'Free at times', text: 'Free only at certain hours or with limits.' },
+  paid:        { title: 'Paid', text: 'A source says you pay here.' },
+  unknown: {
+    title: 'Fee unknown',
+    text: 'There is parking here, but no source says the price. Check the signs.',
+    caution: 'Unknown does not mean free.',
+  },
+  review: {
+    title: 'Needs review',
+    text: 'Sources disagree.',
+    caution: 'We cannot say if it is free. Check the signs.',
+  },
+};
+
+/** A confirmed-free record whose confirmation no longer counts (stale or
+ *  expired) — shown in the "not verified" style. */
+export const EXPIRED_CONFIRMATION_EXPLANATION =
+  'It was confirmed, but the confirmation has expired. Check the signs.';
+
+/** Legend order: free first, then the less certain and the paid ones. */
+export const TONE_ORDER: readonly ParkingTone[] = ['free', 'likely', 'conditional', 'paid', 'unknown', 'review'];
+
+/** One-word filter names for the pill next to the search field (full names
+ *  in the filter menu and in accessibility labels). */
+export const FEE_FILTER_SHORT_LABELS = {
+  all:         'All',
+  free:        'Free',
+  conditional: 'At times',
+  paid:        'Paid',
+} as const;
+
+/** Pill label for the free filter with "Include unverified free" on. */
+export const FREE_WITH_UNVERIFIED_SHORT_LABEL = 'Free + unverified';

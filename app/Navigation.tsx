@@ -28,7 +28,7 @@ export const Navigation: React.FC = () => (
       <Stack.Screen
         name="ParkingDetails"
         component={ParkingDetailsScreen}
-        options={{ title: 'Parking Details' }}
+        options={{ title: 'Hours, rules & sources' }}
       />
     </Stack.Navigator>
   </NavigationContainer>

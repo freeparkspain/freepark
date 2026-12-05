@@ -19,7 +19,7 @@ before your first change.
   mappers, polyline, instruction generator, external maps)
 - `hooks/useNavigation.ts`, `useNavigationCamera.ts`, `useRouteProgress.ts`,
   `useCarTracking.ts`, `useDestinationSelection.ts`, `useTripParking.ts`
-- `components/Navigation*.tsx`, `NearbyParkingSuggestion.tsx`,
+- `components/Navigation*.tsx`,
   `ParkingRecommendationCard.tsx`, `VoiceSettingsButton.tsx`, `ParkedCarMarker.tsx`
 - `constants/navigation.ts`, `constants/navigationTheme.ts`, `constants/tripParking.ts`
 - `types/navigation.ts`

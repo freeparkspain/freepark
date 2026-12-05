@@ -3,8 +3,11 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useParkingStore } from '../store/useParkingStore';
 import { MAP_DISPLAYS, MAP_DISPLAY_HINTS, MAP_DISPLAY_LABELS, MapDisplay } from '../constants/mapDisplay';
-import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
-import { ACTION_BUTTON_HEIGHT, ACTION_BUTTON_RADIUS, SCREEN_GUTTER } from '../constants/ui';
+import { ParkingTone, TONE_EXPLANATIONS, TONE_ORDER, TONE_STYLES } from '../constants/feeTheme';
+import {
+  ACTION_BUTTON_HEIGHT, ACTION_BUTTON_RADIUS, MAX_FONT_SCALE_BODY, SCREEN_GUTTER,
+} from '../constants/ui';
+import { ButtonLabel } from './ButtonLabel';
 import { AppIcon } from './AppIcon';
 
 interface Props {
@@ -12,15 +15,6 @@ interface Props {
   onClose: () => void;
 }
 
-// What every colour means — the same words as the status badges.
-export const LEGEND: readonly { tone: ParkingTone; title: string; text: string }[] = [
-  { tone: 'free', title: 'Free — verified', text: 'An official source, a survey or moderators confirm it.' },
-  { tone: 'likely', title: 'Free — not verified', text: 'OpenStreetMap says free; nobody has confirmed it. Check the signs.' },
-  { tone: 'conditional', title: 'Free at times', text: 'Free only at certain hours or with limits.' },
-  { tone: 'paid', title: 'Paid', text: 'A source says you pay here.' },
-  { tone: 'unknown', title: 'Fee unknown', text: 'There is parking here, but no source says the price. Check the signs.' },
-  { tone: 'review', title: 'Needs review', text: 'Sources disagree.' },
-];
 
 // ── Mini previews of the three ways to draw parkings ─────────────────────────
 
@@ -126,7 +120,9 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
                   accessibilityLabel={`${MAP_DISPLAY_LABELS[display]}: ${MAP_DISPLAY_HINTS[display]}`}
                 >
                   <Preview />
-                  <Text style={[styles.tileLabel, selected && styles.tileLabelSelected]}>{MAP_DISPLAY_LABELS[display]}</Text>
+                  <ButtonLabel style={[styles.tileLabel, selected && styles.tileLabelSelected]} fit>
+                    {MAP_DISPLAY_LABELS[display]}
+                  </ButtonLabel>
                 </TouchableOpacity>
               );
             })}
@@ -134,22 +130,28 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
           <Text style={styles.hint}>{MAP_DISPLAY_HINTS[mapDisplay]}</Text>
 
           <Text style={[styles.section, styles.sectionGap]}>What the colours mean</Text>
-          {LEGEND.map(({ tone, title, text }) => (
-            <View key={tone} style={styles.legendRow}>
-              <View style={styles.swatchBox}><Swatch tone={tone} display={mapDisplay} /></View>
-              <View style={styles.legendText}>
-                <Text style={styles.legendTitle}>{title}</Text>
-                <Text style={styles.legendBody}>{text}</Text>
+          {/* What every colour means — the same words as the details screen. */}
+          {TONE_ORDER.map((tone) => {
+            const { title, text, caution } = TONE_EXPLANATIONS[tone];
+            return (
+              <View key={tone} style={styles.legendRow}>
+                <View style={styles.swatchBox}><Swatch tone={tone} display={mapDisplay} /></View>
+                <View style={styles.legendText}>
+                  <Text style={styles.legendTitle} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{title}</Text>
+                  <Text style={styles.legendBody} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                    {caution ? `${text} ${caution}` : text}
+                  </Text>
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
           <Text style={styles.note}>
             FreePark shows where parking exists and what the rules are — not whether a space is free right now.
           </Text>
         </ScrollView>
 
         <TouchableOpacity style={styles.done} onPress={onClose} accessibilityRole="button">
-          <Text style={styles.doneText}>Done</Text>
+          <ButtonLabel style={styles.doneText}>Done</ButtonLabel>
         </TouchableOpacity>
       </View>
     </Modal>
@@ -218,7 +220,7 @@ const styles = StyleSheet.create({
   legendBody: { fontSize: 12, color: '#475569', marginTop: 1 },
   note: { fontSize: 12, color: '#94A3B8', marginTop: 10 },
   done: {
-    height: ACTION_BUTTON_HEIGHT, borderRadius: ACTION_BUTTON_RADIUS, backgroundColor: '#007AFF',
+    minHeight: ACTION_BUTTON_HEIGHT, borderRadius: ACTION_BUTTON_RADIUS, backgroundColor: '#007AFF',
     alignItems: 'center', justifyContent: 'center', marginTop: 8,
   },
   doneText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },

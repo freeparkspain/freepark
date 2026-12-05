@@ -1,14 +1,19 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Animated, Platform, StyleSheet,
+  Animated, LayoutChangeEvent, Platform, StyleSheet,
   Text, TouchableOpacity, View,
 } from 'react-native';
 import { SelectedDestination, RouteInfo, LatLng } from '../types/parking';
 import { formatDistance, formatDuration, haversineDistance } from '../utils/geo';
 import { AppIcon, AppIconName } from './AppIcon';
+import { ButtonLabel } from './ButtonLabel';
 import {
   ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS,
+  MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET,
 } from '../constants/ui';
+import {
+  DESTINATION_ICON_BG, DESTINATION_ICON_COLOR, DESTINATION_ICON_SIZE, DESTINATION_KIND_ICON,
+} from '../constants/destinationKinds';
 
 /** Fee summary for a selected parking (built by MapScreen from shared rules). */
 export interface ParkingFeeSummary {
@@ -23,7 +28,7 @@ export interface ParkingFeeSummary {
   warn:      boolean;
 }
 
-interface Props {
+interface RouteBottomSheetProps {
   destination:       SelectedDestination | null;
   /** Fee status summary — only for parking destinations. */
   parkingFee?:       ParkingFeeSummary | null;
@@ -45,29 +50,37 @@ interface Props {
   onStartTrip:       () => void;
   onRequestLocation: () => void;
   onClose:           () => void;
+  /** Reports the sheet's measured height (the map keeps its buttons above it). */
+  onHeightChange?:   (height: number) => void;
 }
 
 // Compact two-stage sheet: show the full route first, then explicitly start
-// turn-by-turn guidance without covering much of the map.
-export const SHEET_HEIGHT = Platform.OS === 'ios' ? 340 : 324;
+// turn-by-turn guidance without covering much of the map. Its height follows
+// its content (Dynamic Type, fee rows) and is measured, never fixed.
+// Slide distance used before the first measurement (≈ the idle sheet).
+const SHEET_HIDDEN_OFFSET_DEFAULT = 360;
 const ACCENT              = '#007AFF';
+const WARNING_TEXT        = '#B45309';
+const DETAILS_CHEVRON_SIZE = 14;
 
-const TYPE_ICON: Record<SelectedDestination['type'], AppIconName> = {
-  parking: 'car-outline',
-  search:  'search-outline',
-  pin:     'location-outline',
-};
-
-export const RouteBottomSheet: React.FC<Props> = ({
+export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   destination, parkingFee, onOpenDetails, routingNote, parkingAccessLabel, parkingAccessLoading = false,
   previewStatus, routeInfo, userLocation, canNavigate, routeError,
-  locationDenied, onPreviewRoute, onStartRoute, onStartTrip, onRequestLocation, onClose,
+  locationDenied, onPreviewRoute, onStartRoute, onStartTrip, onRequestLocation, onClose, onHeightChange,
 }) => {
-  const translateY = useRef(new Animated.Value(SHEET_HEIGHT)).current;
+  const translateY = useRef(new Animated.Value(SHEET_HIDDEN_OFFSET_DEFAULT)).current;
+  // Last measured height WITH content — how far the sheet slides to hide.
+  const [contentHeight, setContentHeight] = useState(SHEET_HIDDEN_OFFSET_DEFAULT);
+  const handleLayout = (event: LayoutChangeEvent) => {
+    if (!destination) return;
+    const height = Math.ceil(event.nativeEvent.layout.height);
+    setContentHeight(height);
+    onHeightChange?.(height);
+  };
 
   useEffect(() => {
     Animated.spring(translateY, {
-      toValue:         destination ? 0 : SHEET_HEIGHT,
+      toValue:         destination ? 0 : contentHeight,
       // Damping ratio ζ = friction / (2·√tension) — the old friction:9 at this
       // tension gives ζ≈0.41 (well under 1, i.e. underdamped), so the sheet
       // visibly overshot and bounced once before settling on every open/close.
@@ -77,7 +90,7 @@ export const RouteBottomSheet: React.FC<Props> = ({
       tension:         120,
       useNativeDriver: true,
     }).start();
-  }, [destination, translateY]);
+  }, [destination, translateY, contentHeight]);
 
   const straightDist = destination && userLocation
     ? haversineDistance(userLocation, destination.position)
@@ -100,6 +113,7 @@ export const RouteBottomSheet: React.FC<Props> = ({
     <Animated.View
       style={[styles.sheet, { transform: [{ translateY }] }]}
       pointerEvents={destination ? 'box-none' : 'none'}
+      onLayout={handleLayout}
     >
       {destination && (
         <>
@@ -107,12 +121,18 @@ export const RouteBottomSheet: React.FC<Props> = ({
 
           <View style={styles.header}>
             <View style={styles.typeIcon}>
-              <AppIcon name={TYPE_ICON[destination.type]} size={19} color="#0A67D8" />
+              <AppIcon
+                name={DESTINATION_KIND_ICON[destination.type]}
+                size={DESTINATION_ICON_SIZE}
+                color={DESTINATION_ICON_COLOR}
+              />
             </View>
-            <Text style={styles.title} numberOfLines={1}>{destination.title}</Text>
+            <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+              {destination.title}
+            </Text>
             <TouchableOpacity
               onPress={onClose}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              hitSlop={CLOSE_HIT_SLOP}
               accessibilityRole="button"
               accessibilityLabel="Close destination details"
             >
@@ -126,30 +146,49 @@ export const RouteBottomSheet: React.FC<Props> = ({
             <View style={styles.feeBlock}>
               <View style={styles.feeRow}>
                 <View style={[styles.parkingBadge, { backgroundColor: parkingFee.badgeBg }]}>
-                  <Text style={[styles.parkingBadgeText, { color: parkingFee.badgeText }]}>{parkingFee.label}</Text>
+                  <ButtonLabel style={[styles.parkingBadgeText, { color: parkingFee.badgeText }]} fit numberOfLines={2}>
+                    {parkingFee.label}
+                  </ButtonLabel>
                 </View>
-                <Text style={styles.feeVerdict} numberOfLines={1}>{parkingFee.verdict}</Text>
-                {onOpenDetails && (
-                  <TouchableOpacity
-                    onPress={onOpenDetails}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Parking details, sources and report"
-                  >
-                    <Text style={styles.detailsLink}>Details</Text>
-                  </TouchableOpacity>
-                )}
+                <Text style={styles.feeVerdict} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                  {parkingFee.verdict}
+                </Text>
               </View>
-              <Text style={styles.feeSource} numberOfLines={1}>
-                {parkingFee.warn ? 'Check signs on site · ' : ''}{parkingFee.source}
-              </Text>
+              {/* One row: the honest caveat (never cut) or the source, and the
+                  way into the full rules, hours and sources. */}
+              <TouchableOpacity
+                style={styles.detailsRow}
+                onPress={onOpenDetails}
+                disabled={!onOpenDetails}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Hours, rules and sources for this parking"
+              >
+                {parkingFee.warn ? (
+                  <Text style={styles.signWarning} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                    Check the signs on site
+                  </Text>
+                ) : (
+                  <Text style={styles.feeSource} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                    {parkingFee.source}
+                  </Text>
+                )}
+                {onOpenDetails && (
+                  <View style={styles.detailsLink}>
+                    <Text style={styles.detailsLinkText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
+                      Hours, rules & sources
+                    </Text>
+                    <AppIcon name="chevron-forward" size={DETAILS_CHEVRON_SIZE} color={ACCENT} />
+                  </View>
+                )}
+              </TouchableOpacity>
             </View>
           )}
 
           {destination.type === 'parking' && (parkingAccessLoading || parkingAccessLabel) && (
             <View style={styles.accessRow}>
               <View style={styles.accessDot} />
-              <Text style={styles.accessText} numberOfLines={1}>
+              <Text style={styles.accessText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {parkingAccessLoading ? 'Preparing route destination…' : parkingAccessLabel}
               </Text>
             </View>
@@ -158,22 +197,29 @@ export const RouteBottomSheet: React.FC<Props> = ({
           {previewStatus === 'idle' && (
             <>
               {straightDist !== null ? (
-                <Text style={styles.distance}>
+                <Text style={styles.distance} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                   {formatDistance(straightDist / 1000)} straight line
                 </Text>
               ) : locationDenied ? (
-                <TouchableOpacity onPress={onRequestLocation} activeOpacity={0.7}>
+                <TouchableOpacity
+                  onPress={onRequestLocation}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Location is off. Tap to turn on."
+                >
                   <View style={styles.locationHint}>
                     <AppIcon name="location-outline" size={17} color="#92400E" />
-                    <Text style={styles.locationHintText}>
-                      Location is off — tap to enable for in-app routing
+                    <Text style={styles.locationHintText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                      Location is off. Tap to turn on.
                     </Text>
                   </View>
                 </TouchableOpacity>
               ) : (
                 <View style={styles.inlineStatus}>
                   <AppIcon name="locate-outline" size={16} color="#64748B" />
-                  <Text style={styles.distanceText}>Locating you…</Text>
+                  <Text style={styles.distanceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                    Locating you…
+                  </Text>
                 </View>
               )}
 
@@ -185,16 +231,20 @@ export const RouteBottomSheet: React.FC<Props> = ({
                 accessibilityRole="button"
               >
                 <AppIcon name={startIcon} size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-                <Text style={styles.routeBtnText}>{startLabel}</Text>
+                <ButtonLabel style={styles.routeBtnText} fit>{startLabel}</ButtonLabel>
               </TouchableOpacity>
-              <Text style={styles.assistantHint}>{assistantHint}</Text>
+              <Text style={styles.assistantHint} numberOfLines={3} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
+                {assistantHint}
+              </Text>
               <TouchableOpacity
+                style={styles.previewLinkButton}
                 onPress={previewDisabled ? undefined : onPreviewRoute}
                 disabled={previewDisabled}
-                hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }}
                 accessibilityRole="button"
               >
-                <Text style={[styles.previewLink, previewDisabled && styles.previewLinkDisabled]}>Preview route first</Text>
+                <ButtonLabel style={[styles.previewLink, previewDisabled && styles.previewLinkDisabled]}>
+                  Preview route first
+                </ButtonLabel>
               </TouchableOpacity>
             </>
           )}
@@ -202,7 +252,9 @@ export const RouteBottomSheet: React.FC<Props> = ({
           {previewStatus === 'building' && (
             <View style={styles.calculating}>
               <AppIcon name="time-outline" size={17} color="#64748B" />
-              <Text style={styles.calculatingText}>Building route…</Text>
+              <Text style={styles.calculatingText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                Building route…
+              </Text>
             </View>
           )}
 
@@ -210,11 +262,18 @@ export const RouteBottomSheet: React.FC<Props> = ({
             <>
               <View style={styles.errorBox}>
                 <AppIcon name="warning-outline" size={17} color="#92400E" />
-                <Text style={styles.errorText}>{routeError || 'Route unavailable'}</Text>
+                <Text style={styles.errorText} numberOfLines={3} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                  {routeError || 'Route unavailable'}
+                </Text>
               </View>
-              <TouchableOpacity style={styles.routeBtn} onPress={onPreviewRoute} activeOpacity={0.85}>
+              <TouchableOpacity
+                style={styles.routeBtn}
+                onPress={onPreviewRoute}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
                 <AppIcon name="refresh-outline" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-                <Text style={styles.routeBtnText}>Try Again</Text>
+                <ButtonLabel style={styles.routeBtnText} fit>Try again</ButtonLabel>
               </TouchableOpacity>
             </>
           )}
@@ -223,19 +282,28 @@ export const RouteBottomSheet: React.FC<Props> = ({
             <>
               <View style={styles.etaRow}>
                 <View style={styles.etaCard}>
-                  <Text style={styles.etaValue}>{formatDistance(routeInfo.distance)}</Text>
-                  <Text style={styles.etaLabel}>distance</Text>
+                  <ButtonLabel style={styles.etaValue} fit>{formatDistance(routeInfo.distance)}</ButtonLabel>
+                  <ButtonLabel style={styles.etaLabel}>distance</ButtonLabel>
                 </View>
                 <View style={styles.etaSep} />
                 <View style={styles.etaCard}>
-                  <Text style={styles.etaValue}>{formatDuration(routeInfo.duration)}</Text>
-                  <Text style={styles.etaLabel}>travel time</Text>
+                  <ButtonLabel style={styles.etaValue} fit>{formatDuration(routeInfo.duration)}</ButtonLabel>
+                  <ButtonLabel style={styles.etaLabel}>travel time</ButtonLabel>
                 </View>
               </View>
-              {routingNote && <Text style={styles.routingNote} numberOfLines={1}>{routingNote}</Text>}
-              <TouchableOpacity style={styles.routeBtn} onPress={onStartRoute} activeOpacity={0.85}>
+              {routingNote && (
+                <Text style={styles.routingNote} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                  {routingNote}
+                </Text>
+              )}
+              <TouchableOpacity
+                style={styles.routeBtn}
+                onPress={onStartRoute}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
                 <AppIcon name="navigate" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-                <Text style={styles.routeBtnText}>Start trip</Text>
+                <ButtonLabel style={styles.routeBtnText} fit>Start trip</ButtonLabel>
               </TouchableOpacity>
             </>
           )}
@@ -249,7 +317,6 @@ const styles = StyleSheet.create({
   sheet: {
     position:             'absolute',
     bottom: 0, left: 0, right: 0,
-    height:               SHEET_HEIGHT,
     backgroundColor:      '#ffffff',
     borderTopLeftRadius:  24,
     borderTopRightRadius: 24,
@@ -275,9 +342,9 @@ const styles = StyleSheet.create({
   typeIcon:  {
     width: 28, height: 28, borderRadius: 9,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#EFF6FF',
+    backgroundColor: DESTINATION_ICON_BG,
   },
-  title:     { flex: 1, fontSize: 15, fontWeight: '700', color: '#111827' },
+  title:     { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '700', color: '#111827' },
   distance:  { fontSize: 13, color: '#6B7280', marginBottom: 10 },
   distanceText: { fontSize: 13, color: '#6B7280' },
   inlineStatus: {
@@ -286,14 +353,20 @@ const styles = StyleSheet.create({
   feeBlock: { marginBottom: 8 },
   feeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   parkingBadge: {
-    borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8,
+    flexShrink: 0, maxWidth: '45%', borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8,
   },
   parkingBadgeText: { fontSize: 12, fontWeight: '700' },
-  feeVerdict: { flex: 1, fontSize: 13, fontWeight: '600', color: '#1F2937' },
-  detailsLink: { fontSize: 13, fontWeight: '700', color: '#007AFF' },
-  feeSource: { fontSize: 11, color: '#64748B', marginTop: 4 },
+  feeVerdict: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '600', color: '#1F2937' },
+  detailsRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: MIN_TAP_TARGET,
+  },
+  signWarning: { flexShrink: 1, flexGrow: 1, fontSize: 12, fontWeight: '700', color: WARNING_TEXT },
+  feeSource: { flexShrink: 1, flexGrow: 1, fontSize: 11, color: '#64748B' },
+  detailsLink: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: 'auto' },
+  detailsLinkText: { fontSize: 13, fontWeight: '700', color: ACCENT },
   routingNote: { fontSize: 11, color: '#92400E', textAlign: 'center', marginBottom: 6 },
-  assistantHint: { fontSize: 11, color: '#64748B', textAlign: 'center', marginTop: -2, marginBottom: 6 },
+  assistantHint: { fontSize: 11, color: '#64748B', textAlign: 'center', marginTop: -2, marginBottom: 2 },
+  previewLinkButton: { minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
   previewLink: { fontSize: 13, fontWeight: '700', color: ACCENT, textAlign: 'center' },
   previewLinkDisabled: { color: '#9CA3AF' },
   accessRow: {
@@ -312,15 +385,10 @@ const styles = StyleSheet.create({
   locationHintText: { flex: 1, fontSize: 13, color: '#92400E' },
   routeBtn:  {
     backgroundColor: ACCENT,
-    borderRadius: ACTION_BUTTON_RADIUS, height: ACTION_BUTTON_HEIGHT, alignItems: 'center', justifyContent: 'center',
-    flexDirection: 'row', gap: 8, marginBottom: 8,
+    borderRadius: ACTION_BUTTON_RADIUS, minHeight: ACTION_BUTTON_HEIGHT, alignItems: 'center', justifyContent: 'center',
+    flexDirection: 'row', gap: 8, marginBottom: 8, paddingHorizontal: 12,
   },
   routeBtnText: { color: '#fff', fontSize: ACTION_BUTTON_FONT_SIZE, fontWeight: '700' },
-  gmapsBtn: {
-    borderRadius: 14, paddingVertical: 11,
-    alignItems: 'center', borderWidth: 1.5, borderColor: '#34A853',
-  },
-  gmapsBtnText: { color: '#34A853', fontSize: 14, fontWeight: '600' },
   errorBox: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
     backgroundColor: '#FEF9C3', borderRadius: 8, padding: 8, marginBottom: 10,
@@ -330,7 +398,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'center',
     alignItems: 'center', marginBottom: 10, marginTop: 2,
   },
-  etaCard:      { flex: 1, alignItems: 'center' },
+  etaCard:      { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 4 },
   etaSep:       { width: 1, height: 38, backgroundColor: '#E5E7EB' },
   etaValue:     { fontSize: 21, fontWeight: '800', color: '#111827' },
   etaLabel:     { fontSize: 11, color: '#9CA3AF', marginTop: 2 },
@@ -338,11 +406,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
     marginVertical: 10,
   },
-  calculatingText: { fontSize: 14, color: '#64748B' },
-  cancelBtn:    {
-    backgroundColor: '#FEE2E2', borderRadius: ACTION_BUTTON_RADIUS, height: ACTION_BUTTON_HEIGHT,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
-    marginBottom: 8,
-  },
-  cancelBtnText:{ color: '#DC2626', fontSize: ACTION_BUTTON_FONT_SIZE, fontWeight: '700' },
+  calculatingText: { flexShrink: 1, fontSize: 14, color: '#64748B' },
 });
+
+const CLOSE_HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 12 };

@@ -4,11 +4,15 @@ import { TONE_STYLES, toneForStatus } from '../constants/feeTheme';
 import { formatDistanceEn } from '../navigation/format';
 import { TripParkingView, RecommendationTier } from '../hooks/useTripParking';
 import { AppIcon, AppIconName } from './AppIcon';
+import { ButtonLabel } from './ButtonLabel';
+import { requestedTierText } from '../utils/tierLabel';
+import { FeeStatus } from '../shared/parking/model';
 import {
-  ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS, SCREEN_GUTTER,
+  ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS,
+  MAX_FONT_SCALE_BODY, MIN_TAP_TARGET, SCREEN_GUTTER,
 } from '../constants/ui';
 
-interface Props {
+interface ParkingRecommendationCardProps {
   trip:   TripParkingView;
   bottom: number;
   /** Save the car's position after arriving ("where did I park?"). */
@@ -35,31 +39,45 @@ const TIER_LABEL: Record<RecommendationTier, { text: string; icon: AppIconName; 
   requested:       { text: 'Matches your filter', icon: 'funnel-outline', color: '#475569' },
 };
 
+// Side by side, the main action gets twice the width of the other one.
+const PRIMARY_FLEX = 2;
+const SECONDARY_FLEX = 1;
+
 interface ButtonProps {
   label:     string;
   onPress:   () => void;
   icon?:     AppIconName;
   kind?:     'primary' | 'secondary';
+  /** Share of the row (default: 2 for primary, 1 for secondary). */
+  flex?:     number;
 }
 
-const Button: React.FC<ButtonProps> = ({ label, onPress, icon, kind = 'secondary' }) => (
+const Button: React.FC<ButtonProps> = ({ label, onPress, icon, kind = 'secondary', flex }) => (
   <TouchableOpacity
-    style={[styles.button, kind === 'primary' ? styles.primary : styles.secondary]}
+    style={[
+      styles.button,
+      kind === 'primary' ? styles.primary : styles.secondary,
+      { flex: flex ?? (kind === 'primary' ? PRIMARY_FLEX : SECONDARY_FLEX) },
+    ]}
     onPress={onPress}
     accessibilityRole="button"
     accessibilityLabel={label}
   >
     {icon && <AppIcon name={icon} size={ACTION_BUTTON_ICON_SIZE} color={kind === 'primary' ? '#FFFFFF' : '#0F172A'} />}
-    <Text style={kind === 'primary' ? styles.primaryText : styles.secondaryText} numberOfLines={1}>{label}</Text>
+    <ButtonLabel style={kind === 'primary' ? styles.primaryText : styles.secondaryText} fit>{label}</ButtonLabel>
   </TouchableOpacity>
 );
 
 /** One-tap alternatives ("didn't find a space there?"). */
-const OtherParkings: React.FC<{ trip: TripParkingView }> = ({ trip }) => {
+interface OtherParkingsProps {
+  trip: TripParkingView;
+}
+
+const OtherParkings: React.FC<OtherParkingsProps> = ({ trip }) => {
   if (trip.options.length === 0) return null;
   return (
     <View style={styles.optionsBlock}>
-      <Text style={styles.optionsLabel}>Other parkings nearby</Text>
+      <Text style={styles.optionsLabel} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Other parkings nearby</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optionsRow}>
         {trip.options.map(({ candidate }) => {
           const tone = TONE_STYLES[toneForStatus(candidate.status)];
@@ -72,9 +90,9 @@ const OtherParkings: React.FC<{ trip: TripParkingView }> = ({ trip }) => {
               accessibilityLabel={`Drive to ${candidate.name}`}
             >
               <View style={[styles.optionDot, { backgroundColor: tone.accent }]} />
-              <Text style={styles.optionText} numberOfLines={1}>
+              <ButtonLabel style={styles.optionText}>
                 {candidate.name} · {formatDistanceEn(candidate.walkMetersToDestination)} walk
-              </Text>
+              </ButtonLabel>
             </TouchableOpacity>
           );
         })}
@@ -84,7 +102,12 @@ const OtherParkings: React.FC<{ trip: TripParkingView }> = ({ trip }) => {
 };
 
 /** After arriving: remember where the car is. */
-const RememberCar: React.FC<{ onPress?: () => void; saved?: boolean }> = ({ onPress, saved }) => {
+interface RememberCarProps {
+  onPress?: () => void;
+  saved?:   boolean;
+}
+
+const RememberCar: React.FC<RememberCarProps> = ({ onPress, saved }) => {
   if (!onPress) return null;
   return (
     <TouchableOpacity
@@ -95,14 +118,18 @@ const RememberCar: React.FC<{ onPress?: () => void; saved?: boolean }> = ({ onPr
       accessibilityLabel={saved ? 'Car location saved' : 'Remember where I parked'}
     >
       <AppIcon name={saved ? 'checkmark-circle' : 'car-outline'} size={18} color={saved ? TONE_STYLES.free.deep : '#0A67D8'} />
-      <Text style={[styles.rememberText, saved && { color: TONE_STYLES.free.deep }]}>
+      <Text
+        style={[styles.rememberText, saved && { color: TONE_STYLES.free.deep }]}
+        numberOfLines={2}
+        maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}
+      >
         {saved ? 'Car location saved — find it later on the map' : 'Remember where I parked'}
       </Text>
     </TouchableOpacity>
   );
 };
 
-export const ParkingRecommendationCard: React.FC<Props> = ({
+export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps> = ({
   trip, bottom, onRememberCar, carSaved, onHeightChange,
 }) => {
   // Nothing drawn (or unmounted) → no height to keep clear.
@@ -125,7 +152,7 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
     return (
       <View style={[styles.pill, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <AppIcon name="car-outline" size={18} color="#0A67D8" />
-        <Text style={styles.pillText} numberOfLines={1}>
+        <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {trip.searchStartsInMeters
             ? `Parking assistant · starts in ${formatDistanceEn(trip.searchStartsInMeters)}`
             : 'Parking assistant on'}
@@ -139,7 +166,9 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
     return (
       <View style={[styles.pill, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <ActivityIndicator size="small" color="#0A67D8" />
-        <Text style={styles.pillText} numberOfLines={1}>Looking for parking near your destination…</Text>
+        <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          Looking for parking nearby…
+        </Text>
       </View>
     );
   }
@@ -149,11 +178,11 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
     return (
       <View style={[styles.pill, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <AppIcon name="information-circle-outline" size={18} color="#B45309" />
-        <Text style={styles.pillText} numberOfLines={1}>
-          {trip.error ? 'Parking data unavailable right now' : 'No free parking known near your destination'}
+        <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          {trip.error ? 'Parking data unavailable right now' : 'No free parking found nearby'}
         </Text>
         <TouchableOpacity onPress={trip.searchNow} hitSlop={10} accessibilityRole="button" accessibilityLabel="Search again">
-          <Text style={styles.pillAction}>Retry</Text>
+          <ButtonLabel style={styles.pillAction}>Retry</ButtonLabel>
         </TouchableOpacity>
       </View>
     );
@@ -164,17 +193,22 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
     const walk = trip.targetWalkMeters;
     return (
       <View style={[styles.card, { bottom }]} onLayout={onLayout}>
-        <Text style={styles.title} numberOfLines={1}>To {trip.targetParking.name}</Text>
-        <Text style={styles.subtitle} numberOfLines={1}>
+        <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          To {trip.targetParking.name}
+        </Text>
+        <Text style={styles.subtitle} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {walk && !trip.destinationIsParking
             ? `${formatDistanceEn(walk)} walk to ${trip.destinationLabel}`
             : 'Check the signs when you arrive'}
         </Text>
-        {trip.error && <Text style={styles.warning} numberOfLines={1}>{trip.error}</Text>}
+        {trip.error && (
+          <Text style={styles.warning} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{trip.error}</Text>
+        )}
         <View style={styles.actions}>
-          <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} kind="primary" />
+          {/* Two equally long labels: equal widths. */}
+          <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} kind="primary" flex={1} />
           {!trip.destinationIsParking && (
-            <Button label="Back to destination" icon="flag" onPress={run(trip.backToDestination)} />
+            <Button label="Back to destination" icon="flag" onPress={run(trip.backToDestination)} flex={1} />
           )}
         </View>
       </View>
@@ -186,15 +220,17 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
     const walk = trip.targetWalkMeters;
     return (
       <View style={[styles.card, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
-        <Text style={styles.title} numberOfLines={1}>You’ve arrived at {trip.targetParking.name}</Text>
-        <Text style={styles.body} numberOfLines={2}>
+        <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          You’ve arrived at {trip.targetParking.name}
+        </Text>
+        <Text style={styles.body} numberOfLines={3} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {walk ? `${formatDistanceEn(walk)} walk to ${trip.destinationLabel}. ` : ''}Check the signs before you leave the car.
         </Text>
         <OtherParkings trip={trip} />
         <RememberCar onPress={onRememberCar} saved={carSaved} />
         <View style={styles.actions}>
           <Button label="End trip" icon="checkmark" onPress={trip.endTrip} kind="primary" />
-          <Button label="Full? Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} />
+          <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} />
         </View>
       </View>
     );
@@ -204,21 +240,25 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
     const ranked = trip.recommendation;
     return (
       <View style={[styles.card, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
-        <Text style={styles.title} numberOfLines={1}>You’ve arrived at {trip.destinationLabel}</Text>
+        <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          You’ve arrived at {trip.destinationLabel}
+        </Text>
         {ranked ? (
           <>
-            <Text style={styles.body} numberOfLines={2}>
+            <Text style={styles.body} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               Parking nearby: {ranked.candidate.name} · {formatDistanceEn(ranked.candidate.walkMetersToDestination)} walk
             </Text>
-            {trip.tier && <TierLine tier={trip.tier} />}
+            {trip.tier && <TierLine tier={trip.tier} status={ranked.candidate.status} />}
           </>
         ) : trip.refreshing ? (
           <View style={styles.statusRow}>
             <ActivityIndicator size="small" color="#0A67D8" />
-            <Text style={styles.statusText}>Looking for parking nearby…</Text>
+            <Text style={styles.statusText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+              Looking for parking nearby…
+            </Text>
           </View>
         ) : (
-          <Text style={styles.body} numberOfLines={3}>
+          <Text style={styles.body} numberOfLines={3} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
             {trip.error ?? trip.notice ?? 'No parking with known free rules was found right here.'}
           </Text>
         )}
@@ -227,7 +267,7 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
         <View style={styles.actions}>
           {ranked ? (
             <>
-              <Button label="Drive to this parking" icon="navigate" onPress={run(trip.goToRecommended)} kind="primary" />
+              <Button label="Drive here" icon="navigate" onPress={run(trip.goToRecommended)} kind="primary" />
               <Button label="End trip" onPress={trip.endTrip} />
             </>
           ) : (
@@ -254,19 +294,20 @@ export const ParkingRecommendationCard: React.FC<Props> = ({
           <Text style={styles.badgeGlyph}>{tone.glyph}</Text>
         </View>
         <View style={styles.headerText}>
-          <Text style={styles.title} numberOfLines={1}>{candidate.name}</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{candidate.name}</Text>
+          <Text style={styles.subtitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
             ≈ {Math.max(1, Math.round(ranked.driveSeconds / 60))} min drive · {formatDistanceEn(candidate.walkMetersToDestination)} walk
           </Text>
         </View>
       </View>
-      <TierLine tier={trip.tier} confidence={candidate.confidence} />
+      {/* Read while driving: the tier only (no confidence percentage). */}
+      <TierLine tier={trip.tier} status={candidate.status} />
       {/* One short "why" line at most — this is read while driving. */}
       {whyLines(trip).slice(0, 1).map((line) => (
-        <Text key={line} style={styles.why} numberOfLines={1}>{line}</Text>
+        <Text key={line} style={styles.why} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{line}</Text>
       ))}
       <View style={styles.actions}>
-        <Button label="Drive to this parking" icon="navigate" onPress={run(trip.goToRecommended)} kind="primary" />
+        <Button label="Drive here" icon="navigate" onPress={run(trip.goToRecommended)} kind="primary" />
         <Button
           label={trip.alternatives > 0 ? `Next (${trip.alternatives})` : 'Skip'}
           icon="play-skip-forward"
@@ -287,17 +328,27 @@ function whyLines(trip: TripParkingView): string[] {
   return lines.slice(0, 2);
 }
 
-const TierLine: React.FC<{ tier: RecommendationTier; confidence?: number }> = ({ tier, confidence }) => {
+interface TierLineProps {
+  tier:   RecommendationTier;
+  /** Fee status of the parking (the `requested` tier names it). */
+  status: FeeStatus;
+}
+
+// Two lines allowed: "check the signs" must never be cut off.
+const TierLine: React.FC<TierLineProps> = ({ tier, status }) => {
   const label = TIER_LABEL[tier];
+  const text = tier === 'requested' ? requestedTierText(status) : label.text;
   return (
     <View style={styles.tierRow}>
       <AppIcon name={label.icon} size={14} color={label.color} />
-      <Text style={[styles.tierText, { color: label.color }]} numberOfLines={1}>
-        {label.text}{confidence !== undefined ? ` · data confidence ${Math.round(confidence * 100)}%` : ''}
+      <Text style={[styles.tierText, { color: label.color }]} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+        {text}
       </Text>
     </View>
   );
 };
+
+const PILL_MIN_HEIGHT = 36;
 
 const styles = StyleSheet.create({
   card: {
@@ -312,7 +363,7 @@ const styles = StyleSheet.create({
   pill: {
     position: 'absolute', left: SCREEN_GUTTER, maxWidth: '78%',
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#FFFFFF', borderRadius: 18, paddingHorizontal: 12, height: 36,
+    backgroundColor: '#FFFFFF', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 6, minHeight: PILL_MIN_HEIGHT,
     zIndex: 9_999,
     shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.16, shadowRadius: 6, elevation: 8,
@@ -335,19 +386,19 @@ const styles = StyleSheet.create({
   notice: { fontSize: 11, color: '#92400E', marginTop: 4 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 10 },
   optionsBlock: { marginTop: 8 },
-  rememberRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, minHeight: 36 },
+  rememberRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, minHeight: MIN_TAP_TARGET },
   rememberText: { flex: 1, fontSize: 14, fontWeight: '700', color: '#0A67D8' },
   optionsLabel: { fontSize: 11, fontWeight: '800', color: '#64748B', marginBottom: 4 },
   optionsRow: { gap: 8 },
   option: {
     flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 220,
-    backgroundColor: '#F1F5F9', borderRadius: 12, paddingHorizontal: 10, minHeight: 40,
+    backgroundColor: '#F1F5F9', borderRadius: 12, paddingHorizontal: 10, minHeight: MIN_TAP_TARGET,
   },
   optionDot: { width: 10, height: 10, borderRadius: 5 },
   optionText: { flexShrink: 1, fontSize: 13, fontWeight: '700', color: '#0F172A' },
   // ≥ 48 pt targets: usable at a glance, at a stop.
   button: {
-    flex: 1, minHeight: ACTION_BUTTON_HEIGHT, borderRadius: ACTION_BUTTON_RADIUS, paddingHorizontal: 8,
+    minWidth: 0, minHeight: ACTION_BUTTON_HEIGHT, borderRadius: ACTION_BUTTON_RADIUS, paddingHorizontal: 8,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
   },
   primary: { backgroundColor: '#007AFF' },

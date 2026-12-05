@@ -1,11 +1,21 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking } from 'react-native';
+import {
+  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking, useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationState } from '../types/navigation';
 import { formatDistanceEn, formatDurationEn } from '../navigation/format';
 import { AppIcon, AppIconName } from './AppIcon';
+import { ButtonLabel } from './ButtonLabel';
+import { MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET } from '../constants/ui';
 
-interface Props {
+// Below this width the trip bar drops its recenter button (the floating
+// recenter button over the map does the same job) so the time stays readable.
+const COMPACT_BAR_WIDTH = 380;
+// The remaining time may shrink this far before it is cut.
+const TRIP_TIME_MIN_SCALE = 0.7;
+
+interface NavigationPanelProps {
   state:        NavigationState;
   onStop:       () => void;
   onToggleMute: () => void;
@@ -48,10 +58,11 @@ function etaText(epochMs: number): string {
   return `${h}:${m} ${suffix}`;
 }
 
-export const NavigationPanel: React.FC<Props> = ({
+export const NavigationPanel: React.FC<NavigationPanelProps> = ({
   state, onStop, onToggleMute, onRecenter, onRetry, hideArrived = false,
 }) => {
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   if (state.kind === 'idle') return null;
 
   const topOffset    = insets.top + 8;
@@ -66,9 +77,9 @@ export const NavigationPanel: React.FC<Props> = ({
       <View style={styles.centerWrap} pointerEvents="box-none">
         <View style={styles.statusCard}>
           <ActivityIndicator color="#007AFF" />
-          <Text style={styles.statusText}>{label}</Text>
-          <TouchableOpacity onPress={onStop} hitSlop={hit}>
-            <Text style={styles.statusCancel}>Cancel</Text>
+          <Text style={styles.statusText} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{label}</Text>
+          <TouchableOpacity onPress={onStop} hitSlop={hit} accessibilityRole="button">
+            <ButtonLabel style={styles.statusCancel}>Cancel</ButtonLabel>
           </TouchableOpacity>
         </View>
       </View>
@@ -81,21 +92,25 @@ export const NavigationPanel: React.FC<Props> = ({
         <View style={[styles.statusCard, styles.errorCard]}>
           <View style={styles.errorMessageRow}>
             <AppIcon name="alert-circle" size={22} color="#DC2626" />
-            <Text style={styles.errorText}>{state.message}</Text>
+            <Text style={styles.errorText} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{state.message}</Text>
           </View>
           <View style={styles.errorActions}>
             {(state.reason === 'permission' || state.reason === 'location_off') && (
-              <TouchableOpacity style={styles.retryBtn} onPress={() => { void Linking.openSettings(); }}>
-                <Text style={styles.retryText}>Open Settings</Text>
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => { void Linking.openSettings(); }}
+                accessibilityRole="button"
+              >
+                <ButtonLabel style={styles.retryText}>Open Settings</ButtonLabel>
               </TouchableOpacity>
             )}
             {state.recoverable && onRetry && (
-              <TouchableOpacity style={styles.retryBtn} onPress={onRetry}>
-                <Text style={styles.retryText}>Retry</Text>
+              <TouchableOpacity style={styles.retryBtn} onPress={onRetry} accessibilityRole="button">
+                <ButtonLabel style={styles.retryText}>Retry</ButtonLabel>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={styles.closeBtn} onPress={onStop}>
-              <Text style={styles.closeText}>Close</Text>
+            <TouchableOpacity style={styles.closeBtn} onPress={onStop} accessibilityRole="button">
+              <ButtonLabel style={styles.closeText}>Close</ButtonLabel>
             </TouchableOpacity>
           </View>
         </View>
@@ -110,10 +125,10 @@ export const NavigationPanel: React.FC<Props> = ({
         <View style={styles.statusCard}>
           <View style={styles.arrivedRow}>
             <AppIcon name="flag" size={24} color="#0A67D8" />
-            <Text style={styles.arrivedText}>You have arrived</Text>
+            <Text style={styles.arrivedText} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>You have arrived</Text>
           </View>
-          <TouchableOpacity style={styles.closeBtn} onPress={onStop}>
-            <Text style={styles.closeText}>Done</Text>
+          <TouchableOpacity style={styles.closeBtn} onPress={onStop} accessibilityRole="button">
+            <ButtonLabel style={styles.closeText}>Done</ButtonLabel>
           </TouchableOpacity>
         </View>
       </View>
@@ -156,7 +171,9 @@ export const NavigationPanel: React.FC<Props> = ({
         {state.isRerouting && (
           <View style={styles.reroutePill}>
             <ActivityIndicator size="small" color="#fff" />
-            <Text style={styles.rerouteText}>Recalculating route…</Text>
+            <Text style={styles.rerouteText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+              Recalculating route…
+            </Text>
           </View>
         )}
         {state.gpsStatus !== 'ok' && (
@@ -165,7 +182,7 @@ export const NavigationPanel: React.FC<Props> = ({
             accessibilityLiveRegion="polite"
           >
             <AppIcon name="warning-outline" size={15} color="#fff" />
-            <Text style={styles.rerouteText}>
+            <Text style={styles.rerouteText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               {state.gpsStatus === 'lost'
                 ? 'GPS signal lost — position may be out of date'
                 : 'Weak GPS signal'}
@@ -177,39 +194,47 @@ export const NavigationPanel: React.FC<Props> = ({
       {/* Bottom trip bar — designed ETA / distance readout */}
       <View style={[styles.bottomBar, { bottom: bottomOffset }]} pointerEvents="box-none">
         <View style={styles.tripInfo}>
-          <Text style={styles.tripTime} numberOfLines={1}>
+          <Text
+            style={styles.tripTime}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={TRIP_TIME_MIN_SCALE}
+            maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}
+          >
             {formatDurationEn(state.remainingDurationSeconds)}
           </Text>
           <View style={styles.tripStatsRow}>
             <View style={styles.tripStat}>
-              <Text style={styles.tripStatValue} numberOfLines={1}>
+              <ButtonLabel style={styles.tripStatValue} fit>
                 {formatDistanceEn(state.remainingDistanceMeters)}
-              </Text>
-              <Text style={styles.tripStatLabel}>distance</Text>
+              </ButtonLabel>
+              <ButtonLabel style={styles.tripStatLabel}>distance</ButtonLabel>
             </View>
             <View style={styles.tripStatDivider} />
             <View style={styles.tripStat}>
-              <Text style={styles.tripStatValue} numberOfLines={1}>
+              <ButtonLabel style={styles.tripStatValue} fit>
                 {etaText(state.etaEpochMs)}
-              </Text>
-              <Text style={styles.tripStatLabel}>arrival</Text>
+              </ButtonLabel>
+              <ButtonLabel style={styles.tripStatLabel}>arrival</ButtonLabel>
             </View>
           </View>
         </View>
 
         <View style={styles.controls}>
-          <TouchableOpacity
-            style={[styles.ctrlBtn, !state.isFollowingUser && styles.ctrlBtnActive]}
-            onPress={onRecenter}
-            hitSlop={hit}
-            accessibilityLabel="Recenter map on your location"
-          >
-            <AppIcon
-              name="locate"
-              size={22}
-              color={state.isFollowingUser ? '#64748B' : '#0A67D8'}
-            />
-          </TouchableOpacity>
+          {windowWidth >= COMPACT_BAR_WIDTH && (
+            <TouchableOpacity
+              style={[styles.ctrlBtn, !state.isFollowingUser && styles.ctrlBtnActive]}
+              onPress={onRecenter}
+              hitSlop={hit}
+              accessibilityLabel="Recenter map on your location"
+            >
+              <AppIcon
+                name="locate"
+                size={22}
+                color={state.isFollowingUser ? '#64748B' : '#0A67D8'}
+              />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={styles.ctrlBtn}
             onPress={onToggleMute}
@@ -228,7 +253,7 @@ export const NavigationPanel: React.FC<Props> = ({
             hitSlop={hit}
             accessibilityLabel="End navigation"
           >
-            <Text style={styles.endText}>End</Text>
+            <ButtonLabel style={styles.endText}>End</ButtonLabel>
           </TouchableOpacity>
         </View>
       </View>
@@ -267,7 +292,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.18)',
     borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5,
   },
-  rerouteText: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  rerouteText: { flexShrink: 1, color: '#fff', fontSize: 13, fontWeight: '600' },
   gpsPill: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     marginTop: 8, alignSelf: 'flex-start',
@@ -294,14 +319,14 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 12,
   },
-  tripInfo: { flex: 1, marginRight: 10 },
+  tripInfo: { flex: 1, minWidth: 0, marginRight: 10 },
   // Big prominent remaining time in the accent colour, then a clean stats row.
   tripTime: { fontSize: 24, fontWeight: '800', color: '#2563EB', letterSpacing: -0.3 },
   tripStatsRow: { flexDirection: 'row', alignItems: 'center', marginTop: 3 },
-  tripStat: { alignItems: 'flex-start' },
+  tripStat: { flexShrink: 1, minWidth: 0, alignItems: 'flex-start' },
   tripStatValue: { fontSize: 15, fontWeight: '700', color: '#111827' },
   tripStatLabel: { fontSize: 10, fontWeight: '600', color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: 0.4 },
-  tripStatDivider: { width: 1, height: 26, backgroundColor: '#E5E7EB', marginHorizontal: 14 },
+  tripStatDivider: { width: 1, height: 26, backgroundColor: '#E5E7EB', marginHorizontal: 10 },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   ctrlBtn: {
     width: 44, height: 44, borderRadius: 22,
@@ -310,7 +335,7 @@ const styles = StyleSheet.create({
   ctrlBtnActive: { backgroundColor: '#DBEAFE' },
   endBtn: {
     backgroundColor: '#FEE2E2', borderRadius: 22,
-    paddingHorizontal: 16, height: 44, alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 16, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center',
   },
   endText: { color: '#DC2626', fontSize: 14, fontWeight: '800' },
 
@@ -329,10 +354,18 @@ const styles = StyleSheet.create({
   errorCard: { borderWidth: 1, borderColor: '#FCA5A5' },
   errorMessageRow: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: 300 },
   errorText: { flexShrink: 1, fontSize: 14, color: '#991B1B', textAlign: 'center', fontWeight: '600' },
-  errorActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  retryBtn: { backgroundColor: '#007AFF', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  errorActions: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 4, maxWidth: 300,
+  },
+  retryBtn: {
+    backgroundColor: '#007AFF', borderRadius: 12, paddingHorizontal: 16, minHeight: MIN_TAP_TARGET,
+    alignItems: 'center', justifyContent: 'center',
+  },
   retryText: { color: '#fff', fontWeight: '700' },
-  closeBtn: { backgroundColor: '#F3F4F6', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  closeBtn: {
+    backgroundColor: '#F3F4F6', borderRadius: 12, paddingHorizontal: 16, minHeight: MIN_TAP_TARGET,
+    alignItems: 'center', justifyContent: 'center',
+  },
   closeText: { color: '#374151', fontWeight: '700' },
   arrivedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   arrivedText: { fontSize: 18, fontWeight: '800', color: '#0A67D8' },

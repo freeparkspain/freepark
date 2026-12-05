@@ -8,7 +8,12 @@ import {
   View,
 } from "react-native";
 import { AppIcon } from "./AppIcon";
-import { CONTROL_FONT_SIZE, CONTROL_HEIGHT, CONTROL_ICON_SIZE } from "../constants/ui";
+import { RecentPlacesList } from "./RecentPlacesList";
+import {
+  CONTROL_FONT_SIZE, CONTROL_HEIGHT, CONTROL_ICON_SIZE, MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET,
+} from "../constants/ui";
+import { useParkingStore } from "../store/useParkingStore";
+import { RecentPlace } from "../types/recentPlaces";
 import {
   LatestSearchRequest,
   SearchResult,
@@ -24,7 +29,14 @@ interface SearchBarProps {
     addr?: string,
   ) => void;
   onClear?: () => void;
+  /** A "Recent" entry was tapped (the field shows its title only for addresses). */
+  onRecentSelect?: (place: RecentPlace) => void;
+  /** Tallest the dropdowns may be (space between this row and the keyboard). */
+  dropdownMaxHeight?: number;
 }
+
+// Icons in the field stay small; their touch area reaches 44 pt.
+const ICON_HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 12 };
 
 // lat/lon bias toward Málaga city centre — Photon returns closest results first.
 const PHOTON_URL =
@@ -33,8 +45,16 @@ const PHOTON_URL =
 export const SearchBar: React.FC<SearchBarProps> = ({
   onLocationSelect,
   onClear,
+  onRecentSelect,
+  dropdownMaxHeight,
 }) => {
   const [query, setQuery] = useState("");
+  // The Recent list shows while the field is focused and empty (Google Maps).
+  const [focused, setFocused] = useState(false);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recentPlaces = useParkingStore((s) => s.recentPlaces);
+  const removeRecentPlace = useParkingStore((s) => s.removeRecentPlace);
+  const clearRecentPlaces = useParkingStore((s) => s.clearRecentPlaces);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,8 +63,35 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
   useEffect(() => () => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (blurTimer.current) clearTimeout(blurTimer.current);
     latestRequest.invalidate();
   }, [latestRequest]);
+
+  const handleFocus = useCallback(() => {
+    if (blurTimer.current) clearTimeout(blurTimer.current);
+    setFocused(true);
+  }, []);
+
+  // Hide one tick after blur, so a tap on a Recent row is handled first.
+  const handleBlur = useCallback(() => {
+    if (blurTimer.current) clearTimeout(blurTimer.current);
+    blurTimer.current = setTimeout(() => setFocused(false), 0);
+  }, []);
+
+  const handleRecentSelect = useCallback(
+    (place: RecentPlace) => {
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
+      latestRequest.invalidate();
+      setLoading(false);
+      setResults([]);
+      setError(null);
+      // Only an address belongs in the field; a pin or a parking has its own sheet.
+      setQuery(place.kind === "search" ? place.title : "");
+      onRecentSelect?.(place);
+      Keyboard.dismiss();
+    },
+    [latestRequest, onRecentSelect],
+  );
 
   const fetchResults = useCallback(
     async (text: string): Promise<SearchResult[]> => {
@@ -138,7 +185,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       <View className="flex-row items-center bg-white rounded-full px-4 shadow-md" style={{ height: CONTROL_HEIGHT }}>
         <TouchableOpacity
           onPress={handleSubmit}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={ICON_HIT_SLOP}
           accessibilityRole="button"
           accessibilityLabel="Search destination"
         >
@@ -152,11 +199,14 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         <TextInput
           className="flex-1 text-gray-800"
           // No platform padding: the row's fixed height centres the text.
-          style={{ fontSize: CONTROL_FONT_SIZE, paddingVertical: 0 }}
-          placeholder="Search address..."
+          style={{ fontSize: CONTROL_FONT_SIZE, paddingVertical: 0, minWidth: 0 }}
+          maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}
+          placeholder="Search address"
           placeholderTextColor="#9CA3AF"
           value={query}
           onChangeText={handleChangeText}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
           returnKeyType="search"
           onSubmitEditing={handleSubmit}
           autoCorrect={false}
@@ -172,7 +222,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         {!loading && query.length > 0 && (
           <TouchableOpacity
             onPress={handleClear}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            hitSlop={ICON_HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel="Clear search"
           >
@@ -188,7 +238,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
       {error !== null && (
         <View className="bg-white mt-1 rounded-2xl px-4 py-3 shadow-md">
-          <Text className="text-xs text-red-500">{error}</Text>
+          <Text className="text-xs text-red-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{error}</Text>
         </View>
       )}
 
@@ -199,14 +249,25 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               key={item.key}
               onPress={() => handleSelect(item)}
               activeOpacity={0.7}
-              className={`px-4 py-3${index < results.length - 1 ? " border-b border-gray-100" : ""}`}
+              className={`justify-center px-4 py-3${index < results.length - 1 ? " border-b border-gray-100" : ""}`}
+              style={{ minHeight: MIN_TAP_TARGET }}
             >
-              <Text className="text-xs text-gray-800" numberOfLines={2}>
+              <Text className="text-xs text-gray-800" numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {item.displayName}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
+      )}
+
+      {focused && onRecentSelect && query.trim() === "" && results.length === 0 && (
+        <RecentPlacesList
+          places={recentPlaces}
+          maxHeight={dropdownMaxHeight}
+          onSelect={handleRecentSelect}
+          onRemove={removeRecentPlace}
+          onClear={clearRecentPlaces}
+        />
       )}
     </View>
   );

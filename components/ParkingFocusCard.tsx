@@ -3,11 +3,13 @@ import { LayoutChangeEvent, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
 import { formatDistanceEn } from '../navigation/format';
 import {
-  ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS, SCREEN_GUTTER,
+  ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS, MAX_FONT_SCALE_BODY,
+  SCREEN_GUTTER,
 } from '../constants/ui';
 import { AppIcon } from './AppIcon';
+import { ButtonLabel } from './ButtonLabel';
 
-interface Props {
+interface ParkingFocusCardProps {
   name:              string;
   kindLabel:         string;
   tone:              ParkingTone;
@@ -28,7 +30,7 @@ interface Props {
 // While driving, tapping a parking (on the map or in "Parking near you") moves
 // the camera to it — like tapping a place in Google Maps during navigation —
 // and shows this card: what it is, how far, and one big "Drive here".
-export const ParkingFocusCard: React.FC<Props> = ({
+export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
   name, kindLabel, tone, verdict, distanceFromCar, walkToDestination, isTarget, bottom, onDrive, onClose,
   onHeightChange,
 }) => {
@@ -48,8 +50,8 @@ export const ParkingFocusCard: React.FC<Props> = ({
           <Text style={styles.badgeGlyph}>{style.glyph}</Text>
         </View>
         <View style={styles.headerText}>
-          <Text style={styles.name} numberOfLines={1}>{name}</Text>
-          <Text style={styles.kind} numberOfLines={1}>{kindLabel}</Text>
+          <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{name}</Text>
+          <Text style={styles.kind} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{kindLabel}</Text>
         </View>
         <TouchableOpacity onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close">
           <AppIcon name="close" size={22} color="#64748B" />
@@ -57,17 +59,19 @@ export const ParkingFocusCard: React.FC<Props> = ({
       </View>
       <View style={styles.statusRow}>
         <View style={[styles.statusBadge, { backgroundColor: style.badgeBg }]}>
-          <Text style={[styles.statusText, { color: style.badgeText }]}>{style.label}</Text>
+          <ButtonLabel style={[styles.statusText, { color: style.badgeText }]} fit numberOfLines={2}>{style.label}</ButtonLabel>
         </View>
-        <Text style={styles.verdict} numberOfLines={1}>{verdict}</Text>
+        <Text style={styles.verdict} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{verdict}</Text>
       </View>
-      {facts.length > 0 && <Text style={styles.facts} numberOfLines={1}>{facts}</Text>}
+      {facts.length > 0 && (
+        <Text style={styles.facts} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{facts}</Text>
+      )}
       {isTarget ? (
-        <Text style={styles.target}>You are already heading here.</Text>
+        <Text style={styles.target} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>You are already heading here.</Text>
       ) : (
         <TouchableOpacity style={styles.drive} onPress={onDrive} activeOpacity={0.85} accessibilityRole="button">
           <AppIcon name="navigate" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-          <Text style={styles.driveText}>Drive here</Text>
+          <ButtonLabel style={styles.driveText} fit>Drive here</ButtonLabel>
         </TouchableOpacity>
       )}
     </View>
@@ -87,13 +91,13 @@ const styles = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
   kind: { fontSize: 12, fontWeight: '600', color: '#64748B', marginTop: 1 },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  statusBadge: { borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8 },
+  statusBadge: { flexShrink: 0, maxWidth: '45%', borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8 },
   statusText: { fontSize: 12, fontWeight: '800' },
-  verdict: { flex: 1, fontSize: 13, fontWeight: '600', color: '#1F2937' },
+  verdict: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '600', color: '#1F2937' },
   facts: { fontSize: 12, color: '#475569' },
   target: { fontSize: 13, fontWeight: '700', color: '#0A67D8', paddingVertical: 6 },
   drive: {
-    height: ACTION_BUTTON_HEIGHT, borderRadius: ACTION_BUTTON_RADIUS, backgroundColor: '#007AFF',
+    minHeight: ACTION_BUTTON_HEIGHT, paddingHorizontal: 12, borderRadius: ACTION_BUTTON_RADIUS, backgroundColor: '#007AFF',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4,
   },
   driveText: { color: '#FFFFFF', fontSize: ACTION_BUTTON_FONT_SIZE, fontWeight: '800' },

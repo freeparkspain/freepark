@@ -12,10 +12,20 @@ import { ReportedStatus, StatusHistoryEntryDto } from '../shared/api/contract';
 import { describeAccess, describeFeeRule, describeMaxStay, humanizeSchedule } from '../shared/parking/describe';
 import { ResolvedFeeInfo } from '../shared/parking/model';
 import { osmElementUrl } from '../shared/parking/osmObservation';
-import { TONE_STYLES, toneForStatus } from '../constants/feeTheme';
-import { evaluateParking, needsSignCheck, osmElementIdOf, relativeAge, verdictLine } from '../utils/parkingFee';
+import {
+  EXPIRED_CONFIRMATION_EXPLANATION,
+  TONE_EXPLANATIONS,
+  TONE_STYLES,
+  ToneExplanation,
+  toneForStatus,
+} from '../constants/feeTheme';
+import { MAX_FONT_SCALE_BODY, MIN_TAP_TARGET } from '../constants/ui';
+import { confirmationExpired, evaluateParking, needsSignCheck, osmElementIdOf, verdictLine } from '../utils/parkingFee';
+import { ageWithDate, dueWithDate, isoDay, statusChangeText } from '../utils/parkingDetailsText';
+import { formatStayLength } from '../utils/formatStay';
 import { parkingName } from '../utils/parking';
 import { useParkingStore } from '../store/useParkingStore';
+import { ButtonLabel } from '../components/ButtonLabel';
 
 type ParkingDetailsRouteProp = RouteProp<RootStackParamList, 'ParkingDetails'>;
 
@@ -34,26 +44,35 @@ const InfoRow: React.FC<InfoRowProps> = ({ icon, label, value }) => (
       style={{ marginRight: 12, marginTop: 2 }}
     />
     <View className="flex-1">
-      <Text className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">{label}</Text>
-      <Text className="text-sm text-gray-800 font-medium leading-5">{value}</Text>
+      <Text className="text-xs text-gray-500 uppercase tracking-wider mb-0.5" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+        {label}
+      </Text>
+      <Text className="text-sm text-gray-800 font-medium leading-5" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+        {value}
+      </Text>
     </View>
   </View>
 );
 
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+interface SectionProps {
+  title: string;
+  children: React.ReactNode;
+}
+
+const Section: React.FC<SectionProps> = ({ title, children }) => (
   <View className="mt-5">
-    <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">{title}</Text>
+    <Text className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+      {title}
+    </Text>
     <View className="bg-gray-50 rounded-2xl px-4 pt-1 pb-2">{children}</View>
   </View>
 );
 
 const CLAIM_LABEL = { free: 'free', paid: 'paid', conditional: 'paid at some times', unknown: 'no fee information' } as const;
 
+/** "2026-12-02", or a dash when the date is missing. */
 function formatDate(iso: string | null): string {
-  if (!iso) return '—';
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '—';
-  return new Date(ms).toISOString().slice(0, 10);
+  return isoDay(iso) ?? '—';
 }
 
 const REPORT_OPTIONS: { value: ReportedStatus; label: string }[] = [
@@ -96,8 +115,8 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
 
   return (
     <View className="py-2">
-      <Text className="text-sm text-gray-600 mb-2">
-        What do the signs say? Reports are checked by a moderator before they change anything.
+      <Text className="text-sm text-gray-600 mb-2" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+        What do the signs say here? A moderator checks reports before they can change the fee status. Several reports that disagree mark it for review.
       </Text>
       {REPORT_OPTIONS.map((option) => (
         <TouchableOpacity
@@ -106,13 +125,16 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
           accessibilityRole="radio"
           accessibilityState={{ selected: choice === option.value }}
           className="flex-row items-center py-2"
+          style={{ minHeight: MIN_TAP_TARGET }}
         >
           <AppIcon
             name={choice === option.value ? 'radio-button-on' : 'radio-button-off'}
             size={20}
             color={choice === option.value ? '#007AFF' : '#94A3B8'}
           />
-          <Text className="ml-2 text-sm text-gray-800">{option.label}</Text>
+          <Text className="ml-2 flex-1 text-sm text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+            {option.label}
+          </Text>
         </TouchableOpacity>
       ))}
       <TextInput
@@ -128,13 +150,20 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
       <TouchableOpacity
         onPress={submit}
         disabled={!choice || state.kind === 'sending'}
-        className={`mt-3 rounded-xl py-3 items-center ${choice ? 'bg-blue-500' : 'bg-gray-300'}`}
+        className={`mt-3 rounded-xl px-3 items-center justify-center ${choice ? 'bg-blue-500' : 'bg-gray-300'}`}
+        style={{ minHeight: MIN_TAP_TARGET }}
         accessibilityRole="button"
+        accessibilityState={{ disabled: !choice || state.kind === 'sending' }}
       >
         {state.kind === 'sending'
           ? <ActivityIndicator color="#fff" />
-          : <Text className="text-white font-bold text-sm">Send report</Text>}
+          : <ButtonLabel className="text-white font-bold text-sm">Send report</ButtonLabel>}
       </TouchableOpacity>
+      {!choice && (
+        <Text className="mt-1 text-xs text-gray-500 text-center" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          Pick one option to send.
+        </Text>
+      )}
     </View>
   );
 };
@@ -186,145 +215,222 @@ export const ParkingDetailsScreen: React.FC = () => {
   }
 
   const { info, evaluation } = evaluated;
-  const tone = TONE_STYLES[toneForStatus(info.status)];
+  // A confirmation that has expired is shown like "not verified", never as verified free.
+  const expired = confirmationExpired(info, evaluation);
+  const toneKey = expired ? 'likely' : toneForStatus(info.status);
+  const tone = TONE_STYLES[toneKey];
+  const explanation: Pick<ToneExplanation, 'text' | 'caution'> = expired
+    ? { text: EXPIRED_CONFIRMATION_EXPLANATION }
+    : TONE_EXPLANATIONS[toneKey];
   const osmId = osmElementIdOf(parking);
   const osmUrl = osmId ? osmElementUrl(osmId) : null;
 
+  // Same wording as the destination sheet on the map.
   const verdict = verdictLine(evaluation);
-
-  const conditions = [
-    ...describeFeeRule(info.feeRule),
-    describeMaxStay(info.maxStay),
-    info.requiresDisc ? 'Parking disc (disco horario) required' : null,
-    describeAccess(info.access),
-  ].filter((line): line is string => Boolean(line));
+  const reliability = `Confidence ${Math.round(info.confidence * 100)}% · ${info.verified ? 'verified' : 'not verified'}`
+    + (info.stale ? ' · data out of date' : '');
+  const maxStay = describeMaxStay(info.maxStay);
+  const access = describeAccess(info.access);
+  const feeLines = describeFeeRule(info.feeRule);
+  const hasRules = feeLines.length > 0 || !!info.priceText || !!maxStay || info.requiresDisc || !!access
+    || !!info.openingHours || info.capacity !== null || evaluation.reasons.length > 0;
 
   return (
     <ScrollView className="flex-1 bg-white">
       <View className="px-4 pt-6 pb-10">
-        {/* Header */}
-        <View className="flex-row items-start justify-between mb-2">
-          <Text className="text-xl font-bold text-gray-900 flex-1 mr-3 leading-7">
+        {/* 1. Header */}
+        <View className="flex-row items-start justify-between mb-3">
+          <Text className="text-xl font-bold text-gray-900 flex-1 mr-3 leading-7" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
             {parkingName(parking)}
           </Text>
-          <View className="rounded-full px-3 py-1 mt-1" style={{ backgroundColor: tone.badgeBg }}>
-            <Text className="text-xs font-semibold" style={{ color: tone.badgeText }}>{tone.label}</Text>
+          <View className="rounded-full px-3 py-1 mt-1" style={{ backgroundColor: tone.badgeBg, maxWidth: '45%' }}>
+            <ButtonLabel className="text-xs font-semibold" style={{ color: tone.badgeText }} fit numberOfLines={2}>
+              {tone.label}
+            </ButtonLabel>
           </View>
         </View>
-        <Text className="text-base font-semibold text-gray-800">{verdict}</Text>
-        <Text className="text-xs text-gray-500 mt-1">
-          Confidence {Math.round(info.confidence * 100)}% · {info.verified ? 'verified' : 'not verified'}
-          {info.stale ? ' · data out of date' : ''}
-        </Text>
+
+        {/* 2. The answer */}
+        <View className="rounded-[18px] p-4" style={{ backgroundColor: tone.badgeBg }}>
+          <Text
+            className="text-xs font-extrabold uppercase tracking-wide"
+            style={{ color: tone.badgeText }}
+            maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}
+          >
+            Can I park here for free?
+          </Text>
+          <Text className="mt-1 text-[20px] font-extrabold text-gray-900" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+            {verdict}
+          </Text>
+          <Text className="mt-1 text-sm text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+            {explanation.caution ? `${explanation.text} ${explanation.caution}` : explanation.text}
+          </Text>
+        </View>
 
         {loadState.loading && (
           <View className="flex-row items-center gap-2 mt-3">
             <ActivityIndicator size="small" />
-            <Text className="text-xs text-gray-500">Updating from the FreePark server…</Text>
+            <Text className="text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+              Updating from the FreePark server…
+            </Text>
           </View>
         )}
-        {loadState.error && <Text className="text-xs text-amber-700 mt-3">{loadState.error}</Text>}
+        {loadState.error && (
+          <Text className="text-xs text-amber-700 mt-3" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{loadState.error}</Text>
+        )}
 
-        {needsSignCheck(info) && (
+        {/* 3. Warnings */}
+        {needsSignCheck(info, evaluation) && (
           <View className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 flex-row gap-2">
             <AppIcon name="warning-outline" size={18} color="#B45309" />
-            <Text className="flex-1 text-sm text-amber-800">
+            <Text className="flex-1 text-sm text-amber-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               Check the signs on site. Road signs always take precedence over this app.
             </Text>
           </View>
         )}
-        <View className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 flex-row gap-2">
+        <View className="mt-3 flex-row gap-2 px-1">
           <AppIcon name="information-circle-outline" size={18} color="#475569" />
-          <Text className="flex-1 text-xs text-slate-600">
-            FreePark shows where parking exists — it does not know whether a space is free right now.
+          <Text className="flex-1 text-xs text-slate-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+            FreePark shows where parking exists. It does not know whether a space is free right now.
           </Text>
         </View>
 
-        <Section title="Rules">
-          {conditions.map((line) => <InfoRow key={line} icon="document-text-outline" label="Condition" value={line} />)}
-          {info.openingHours && <InfoRow icon="time-outline" label="Opening hours" value={humanizeSchedule(info.openingHours)} />}
-          {info.capacity !== null && <InfoRow icon="car-outline" label="Capacity" value={`${info.capacity} spaces (according to the source)`} />}
-          {info.priceText && <InfoRow icon="pricetag-outline" label="Price as published by the source" value={info.priceText} />}
-          {evaluation.reasons.length > 0 && <InfoRow icon="help-circle-outline" label="For your arrival" value={evaluation.reasons.join(' ')} />}
+        {/* 4. Rules */}
+        <Section title="When is it paid?">
+          {!hasRules && (
+            <InfoRow icon="document-text-outline" label="Fee" value="No fee rules are known for this parking." />
+          )}
+          {feeLines.map((line) => <InfoRow key={line} icon="cash-outline" label="Fee" value={line} />)}
+          {info.priceText && (
+            <InfoRow icon="pricetag-outline" label="Price (as published by the source)" value={info.priceText} />
+          )}
+          {maxStay && <InfoRow icon="hourglass-outline" label="Maximum stay" value={maxStay} />}
+          {info.requiresDisc && (
+            <InfoRow icon="disc-outline" label="Parking disc" value="Required (disco horario)" />
+          )}
+          {access && <InfoRow icon="people-outline" label="Who can park" value={access} />}
+          {info.openingHours && (
+            <InfoRow icon="time-outline" label="Open hours" value={humanizeSchedule(info.openingHours)} />
+          )}
+          {info.capacity !== null && (
+            <InfoRow icon="car-outline" label="Spaces (per source)" value={`${info.capacity} spaces`} />
+          )}
+          {evaluation.reasons.length > 0 && (
+            <InfoRow
+              icon="help-circle-outline"
+              label={`For a ${formatStayLength(minStayMinutes)} stay starting now`}
+              value={evaluation.reasons.join(' ')}
+            />
+          )}
         </Section>
 
-        {(info.reasons.length > 0 || info.conflicts.length > 0) && (
-          <Section title="Why this status">
-            {info.reasons.map((reason) => <InfoRow key={reason} icon="checkmark-outline" label="Reason" value={reason} />)}
-            {info.conflicts.map((conflict) => <InfoRow key={conflict} icon="git-compare-outline" label="Conflict" value={conflict} />)}
-          </Section>
-        )}
-
-        <Section title="Freshness">
-          <InfoRow icon="shield-checkmark-outline" label="Last verified" value={info.lastVerifiedAt ? `${formatDate(info.lastVerifiedAt)} (${relativeAge(info.lastVerifiedAt)})` : 'Never verified'} />
-          <InfoRow icon="refresh-outline" label="Last source update" value={info.lastUpdatedAt ? `${formatDate(info.lastUpdatedAt)} (${relativeAge(info.lastUpdatedAt)})` : 'Unknown'} />
-          <InfoRow icon="hourglass-outline" label="Re-check due" value={info.validUntil ? formatDate(info.validUntil) : '—'} />
+        {/* 5. Reliability */}
+        <Section title="How sure are we?">
+          <InfoRow icon="shield-half-outline" label="Reliability of this data" value={reliability} />
+          {info.reasons.map((reason) => <InfoRow key={reason} icon="checkmark-outline" label="Why" value={reason} />)}
+          {info.conflicts.map((conflict) => (
+            <InfoRow key={conflict} icon="git-compare-outline" label="Sources disagree" value={conflict} />
+          ))}
         </Section>
 
-        <Section title="Sources">
+        {/* 6. Freshness */}
+        <Section title="How recent is this?">
+          <InfoRow
+            icon="shield-checkmark-outline"
+            label="Last confirmed"
+            value={ageWithDate(info.lastVerifiedAt, now) ?? 'Never confirmed'}
+          />
+          <InfoRow
+            icon="refresh-outline"
+            label="Last source update"
+            value={ageWithDate(info.lastUpdatedAt, now) ?? 'Unknown'}
+          />
+          <InfoRow icon="calendar-outline" label="Next check due" value={dueWithDate(info.validUntil, now) ?? '—'} />
+        </Section>
+
+        {/* 7. Sources */}
+        <Section title="Where the data comes from">
           {info.sources.length === 0 && <InfoRow icon="alert-circle-outline" label="Source" value="No source data." />}
           {info.sources.map((source) => (
             <View key={`${source.sourceId}:${source.externalId}`} className="py-3 border-b border-gray-100">
-              <Text className="text-sm font-semibold text-gray-800">
+              <Text className="text-sm font-semibold text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {source.sourceName}{source.stale ? ' (out of date)' : ''}
               </Text>
-              <Text className="text-xs text-gray-600 mt-0.5">Says: {CLAIM_LABEL[source.claim]}</Text>
+              <Text className="text-xs text-gray-700 mt-0.5" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                Says: {CLAIM_LABEL[source.claim]}
+              </Text>
               {source.evidence.slice(0, 4).map((line) => (
-                <Text key={line} className="text-xs text-gray-500 mt-0.5">• {line}</Text>
+                <Text key={line} className="text-xs text-gray-600 mt-0.5" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                  • {line}
+                </Text>
               ))}
-              <Text className="text-xs text-gray-400 mt-1">
+              <Text className="text-xs text-gray-500 mt-1" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 Fetched {formatDate(source.fetchedAt)}
                 {source.observedAt ? ` · changed ${formatDate(source.observedAt)}` : ''}
                 {source.surveyedAt ? ` · surveyed ${formatDate(source.surveyedAt)}` : ''}
               </Text>
               {(source.attribution || source.license) && (
-                <Text className="text-xs text-gray-400">
+                <Text className="text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                   {[source.attribution, source.license].filter(Boolean).join(' · ')}
                 </Text>
               )}
               {source.url && (
-                <TouchableOpacity onPress={() => { void Linking.openURL(source.url!); }} accessibilityRole="link">
-                  <Text className="text-xs text-blue-600 mt-1" numberOfLines={1}>{source.url}</Text>
+                <TouchableOpacity
+                  onPress={() => { void Linking.openURL(source.url!); }}
+                  accessibilityRole="link"
+                  className="justify-center"
+                  style={{ minHeight: MIN_TAP_TARGET }}
+                >
+                  <Text className="text-xs text-blue-600" numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                    {source.url}
+                  </Text>
                 </TouchableOpacity>
               )}
             </View>
           ))}
         </Section>
 
+        {/* 8. History */}
         {history.length > 0 && (
-          <Section title="Status history">
+          <Section title="Changes over time">
             {history.map((entry) => (
               <InfoRow
                 key={`${entry.changedAt}-${entry.newStatus}`}
                 icon="git-commit-outline"
                 label={`${formatDate(entry.changedAt)} · ${entry.actor}`}
-                value={`${entry.oldStatus ?? 'new'} → ${entry.newStatus}. ${entry.reason}`}
+                value={`${statusChangeText(entry.oldStatus, entry.newStatus)}. ${entry.reason}`}
               />
             ))}
           </Section>
         )}
 
-        <Section title="Is this wrong?">
+        {/* 9. Report */}
+        <Section title="Report a mistake">
           {fromServer ? (
             <ReportForm parkingId={parking.id} />
           ) : (
             <View className="py-3">
-              <Text className="text-sm text-gray-600">
+              <Text className="text-sm text-gray-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {freeParkApi.configured
                   ? 'This parking comes straight from OpenStreetMap, so reports are not available for it.'
                   : 'Reports need the FreePark server, which is not configured in this build.'}
                 {osmUrl ? ' You can correct the data in OpenStreetMap:' : ''}
               </Text>
               {osmUrl && (
-                <TouchableOpacity onPress={() => { void Linking.openURL(osmUrl); }} accessibilityRole="link">
-                  <Text className="text-sm text-blue-600 mt-1">{osmUrl}</Text>
+                <TouchableOpacity
+                  onPress={() => { void Linking.openURL(osmUrl); }}
+                  accessibilityRole="link"
+                  className="justify-center"
+                  style={{ minHeight: MIN_TAP_TARGET }}
+                >
+                  <Text className="text-sm text-blue-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{osmUrl}</Text>
                 </TouchableOpacity>
               )}
             </View>
           )}
         </Section>
 
-        <Text className="text-xs text-gray-400 mt-6">
+        <Text className="text-xs text-gray-500 mt-6" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           Map data © OpenStreetMap contributors (ODbL). Official data: as credited above.
         </Text>
       </View>

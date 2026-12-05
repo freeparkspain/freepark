@@ -30,6 +30,22 @@ export const haversineDistance = (a: LatLng, b: LatLng): number => {
   return R * 2 * Math.atan2(Math.sqrt(chord), Math.sqrt(1 - chord));
 };
 
+const METERS_PER_DEGREE_LAT = 111_320;
+// Near the poles a degree of longitude shrinks to nothing; cap the stretch.
+const MIN_LONGITUDE_SCALE = 0.2;
+
+/** A box reaching `radiusMeters` from `center` on every side. */
+export const bboxAround = (center: LatLng, radiusMeters: number): BBox => {
+  const latPad = radiusMeters / METERS_PER_DEGREE_LAT;
+  const lonPad = latPad / Math.max(MIN_LONGITUDE_SCALE, Math.cos((center.latitude * Math.PI) / 180));
+  return {
+    south: center.latitude - latPad,
+    north: center.latitude + latPad,
+    west:  center.longitude - lonPad,
+    east:  center.longitude + lonPad,
+  };
+};
+
 /**
  * Approximate radius (in meters) of the visible map viewport — the distance
  * from its center to a corner (half the diagonal). Used to decide whether the

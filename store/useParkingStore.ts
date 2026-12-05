@@ -6,12 +6,18 @@ import { FeeFilter, isFeeFilter } from '../shared/parking/eligibility';
 import {
   MapDisplay, ParkingKindGroup, PARKING_KIND_GROUPS, isMapDisplay, isParkingKindGroup,
 } from '../constants/mapDisplay';
+import { RecentPlace, RecentPlaceInput } from '../types/recentPlaces';
+import {
+  addRecentPlace as withRecentPlace, makeRecentPlace, removeRecentPlace as withoutRecentPlace, sanitizeRecentPlaces,
+} from '../utils/recentPlaces';
 import spotsData from '../data/parkingSpots.json';
 
 // Single flat store. Map data itself lives in hooks/useMapParkings (module
 // caches); this store holds user choices: the fee filter, how parkings are
-// drawn, which kinds are shown and voice settings, persisted across launches. `spots`/`selectedSpot` are the legacy static
-// dataset (see README "Known Legacy / Unused Code").
+// drawn, which kinds are shown, voice settings, the parked car and the recent
+// places, persisted across launches ON THIS PHONE ONLY (nothing is sent
+// anywhere). `spots`/`selectedSpot` are the legacy static dataset (see README
+// "Known Legacy / Unused Code").
 
 interface ParkingState {
   spots: ParkingSpot[];
@@ -32,6 +38,9 @@ interface ParkingState {
   hiddenKinds: ParkingKindGroup[];
   /** Where the user said they left the car (one point, on this device only). */
   parkedCar: ParkedCar | null;
+  /** Places the user chose (searched address, dropped pin, parking), newest
+   *  first. Never holds a fee status — that would go stale. */
+  recentPlaces: RecentPlace[];
   setSelectedSpot: (spot: ParkingSpot | null) => void;
   setFeeFilter: (filter: FeeFilter) => void;
   setIncludeUnverifiedFree: (include: boolean) => void;
@@ -42,6 +51,10 @@ interface ParkingState {
   /** Show / hide one kind; the last visible kind cannot be hidden. */
   toggleKind: (kind: ParkingKindGroup) => void;
   setParkedCar: (car: ParkedCar | null) => void;
+  /** Records a chosen place (moves an existing one to the top). */
+  addRecentPlace: (place: RecentPlaceInput) => void;
+  removeRecentPlace: (id: string) => void;
+  clearRecentPlaces: () => void;
 }
 
 export interface ParkedCar {
@@ -64,7 +77,7 @@ export function isParkedCar(value: unknown): value is ParkedCar {
 type PersistedSettings = Pick<
   ParkingState,
   | 'feeFilter' | 'includeUnverifiedFree' | 'minStayMinutes' | 'voiceEnabled' | 'parkingVoiceEnabled'
-  | 'mapDisplay' | 'hiddenKinds' | 'parkedCar'
+  | 'mapDisplay' | 'hiddenKinds' | 'parkedCar' | 'recentPlaces'
 >;
 
 /** Hidden kinds after toggling one — never all of them. Pure, for tests. */
@@ -90,6 +103,7 @@ export const useParkingStore = create<ParkingState>()(
       mapDisplay: 'zones',
       hiddenKinds: [],
       parkedCar: null,
+      recentPlaces: [],
       setSelectedSpot: (spot) => set({ selectedSpot: spot }),
       setFeeFilter: (feeFilter) => set({ feeFilter }),
       setIncludeUnverifiedFree: (includeUnverifiedFree) => set({ includeUnverifiedFree }),
@@ -99,6 +113,13 @@ export const useParkingStore = create<ParkingState>()(
       setMapDisplay: (mapDisplay) => set({ mapDisplay }),
       toggleKind: (kind) => set((state) => ({ hiddenKinds: toggledHiddenKinds(state.hiddenKinds, kind) })),
       setParkedCar: (parkedCar) => set({ parkedCar }),
+      addRecentPlace: (input) => {
+        const place = makeRecentPlace(input, Date.now());
+        if (!place) return;
+        set((state) => ({ recentPlaces: withRecentPlace(state.recentPlaces, place) }));
+      },
+      removeRecentPlace: (id) => set((state) => ({ recentPlaces: withoutRecentPlace(state.recentPlaces, id) })),
+      clearRecentPlaces: () => set({ recentPlaces: [] }),
     }),
     {
       name: 'freepark-settings-v1',
@@ -112,27 +133,31 @@ export const useParkingStore = create<ParkingState>()(
         mapDisplay: state.mapDisplay,
         hiddenKinds: state.hiddenKinds,
         parkedCar: state.parkedCar,
+        recentPlaces: state.recentPlaces,
       }),
-      // Persisted data is untrusted: keep only well-formed values.
-      merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<Record<keyof PersistedSettings, unknown>>;
-        return {
-          ...current,
-          feeFilter: isFeeFilter(saved.feeFilter) ? saved.feeFilter : current.feeFilter,
-          includeUnverifiedFree: typeof saved.includeUnverifiedFree === 'boolean' ? saved.includeUnverifiedFree : current.includeUnverifiedFree,
-          minStayMinutes: typeof saved.minStayMinutes === 'number' && MIN_STAY_CHOICES.includes(saved.minStayMinutes)
-            ? saved.minStayMinutes
-            : current.minStayMinutes,
-          voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : current.voiceEnabled,
-          parkingVoiceEnabled: typeof saved.parkingVoiceEnabled === 'boolean' ? saved.parkingVoiceEnabled : current.parkingVoiceEnabled,
-          mapDisplay: isMapDisplay(saved.mapDisplay) ? saved.mapDisplay : current.mapDisplay,
-          hiddenKinds: sanitizeHiddenKinds(saved.hiddenKinds) ?? current.hiddenKinds,
-          parkedCar: isParkedCar(saved.parkedCar) ? saved.parkedCar : null,
-        };
-      },
+      merge: mergePersistedSettings,
     },
   ),
 );
+
+/** Persisted data is untrusted: keep only well-formed values. Pure, for tests. */
+export function mergePersistedSettings<T extends ParkingState>(persisted: unknown, current: T): T {
+  const saved = (persisted ?? {}) as Partial<Record<keyof PersistedSettings, unknown>>;
+  return {
+    ...current,
+    feeFilter: isFeeFilter(saved.feeFilter) ? saved.feeFilter : current.feeFilter,
+    includeUnverifiedFree: typeof saved.includeUnverifiedFree === 'boolean' ? saved.includeUnverifiedFree : current.includeUnverifiedFree,
+    minStayMinutes: typeof saved.minStayMinutes === 'number' && MIN_STAY_CHOICES.includes(saved.minStayMinutes)
+      ? saved.minStayMinutes
+      : current.minStayMinutes,
+    voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : current.voiceEnabled,
+    parkingVoiceEnabled: typeof saved.parkingVoiceEnabled === 'boolean' ? saved.parkingVoiceEnabled : current.parkingVoiceEnabled,
+    mapDisplay: isMapDisplay(saved.mapDisplay) ? saved.mapDisplay : current.mapDisplay,
+    hiddenKinds: sanitizeHiddenKinds(saved.hiddenKinds) ?? current.hiddenKinds,
+    parkedCar: isParkedCar(saved.parkedCar) ? saved.parkedCar : null,
+    recentPlaces: sanitizeRecentPlaces(saved.recentPlaces) ?? current.recentPlaces,
+  };
+}
 
 function sanitizeHiddenKinds(value: unknown): ParkingKindGroup[] | null {
   if (!Array.isArray(value)) return null;

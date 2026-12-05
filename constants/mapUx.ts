@@ -7,11 +7,12 @@ export const AUTO_SEARCH_DEBOUNCE_MS = 900;
 /** Zoom-to-me on start: ~zoom 15.5 (street level, zones visible). */
 export const USER_FOCUS_DELTA = 0.008;
 
-/** "Parking near you" list. */
-export const NEARBY_LIST_RADIUS_M = 1_500;
-export const NEARBY_LIST_MAX_ITEMS = 12;
-/** Height reserved above the list for floating buttons. */
+/** "Parking near you" list (driving): height kept clear above it for buttons. */
 export const NEARBY_LIST_HEIGHT = 128;
+
+/** Space kept free above the bottom safe area for the map provider's logo
+ *  (Apple Maps / Google) — the legend pill and attribution sit above it. */
+export const MAP_LOGO_CLEARANCE = 28;
 
 /** During a trip, parkings AROUND THE DESTINATION appear once this close to it… */
 export const NAV_PARKING_SHOW_REMAINING_M = 1_200;
@@ -44,3 +45,19 @@ export const NEARBY_TONE_PENALTY_M = {
   review:      400,
   paid:        500,
 } as const;
+
+/** Camera for a chosen address / pin (≈ street level) and for a parking. */
+export const PLACE_FOCUS_DELTA = 0.003;
+export const PLACE_FLY_MS = 800;
+export const PARKING_FOCUS_DELTA = 0.004;
+export const PARKING_FLY_MS = 600;
+
+/** Searched areas kept as separate boxes; beyond this the closest ones are
+ *  merged (never dropped), so earlier finds never vanish from the map. */
+export const MAX_SEARCH_ZONES = 32;
+
+/** In-view parkings the render budget could not draw → this hint. */
+export const TRUNCATED_HINT = 'Zoom in to see all parkings';
+
+/** A Recent parking the current filter hides: its saved point is shown instead. */
+export const RECENT_HIDDEN_BY_FILTER_HINT = 'Hidden by your filter — showing its saved point.';

@@ -27,3 +27,13 @@ export const ACTION_BUTTON_ICON_SIZE = 18;
 /** Compact buttons inside list cards / chips ("Go", other parkings). */
 export const SMALL_BUTTON_HEIGHT = 36;
 export const SMALL_BUTTON_RADIUS = 12;
+
+// ─── Text that must fit its control (Dynamic Type, small phones) ─────────────
+/** Smallest touch target (Apple HIG): visual + hitSlop must reach this. */
+export const MIN_TAP_TARGET = 44;
+/** Largest system font scale for labels inside buttons, pills and chips. */
+export const MAX_FONT_SCALE_CONTROL = 1.2;
+/** Largest system font scale for body text in cards and sheets. */
+export const MAX_FONT_SCALE_BODY = 1.4;
+/** A one-line button label may shrink down to this scale before it is cut. */
+export const MIN_FIT_SCALE = 0.8;

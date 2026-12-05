@@ -2,12 +2,22 @@ import React, { useState } from "react";
 import { ScrollView, Switch, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import { useParkingStore, MIN_STAY_CHOICES } from "../store/useParkingStore";
 import { FEE_FILTERS, FeeFilter } from "../shared/parking/eligibility";
-import { FEE_FILTER_LABELS, TONE_STYLES } from "../constants/feeTheme";
+import {
+  FEE_FILTER_LABELS,
+  FEE_FILTER_SHORT_LABELS,
+  FREE_WITH_UNVERIFIED_SHORT_LABEL,
+  TONE_STYLES,
+} from "../constants/feeTheme";
 import { PARKING_KIND_GROUPS, PARKING_KIND_GROUP_LABELS } from "../constants/mapDisplay";
-import { CONTROL_FONT_SIZE, CONTROL_HEIGHT, CONTROL_ICON_SIZE } from "../constants/ui";
+import {
+  CONTROL_FONT_SIZE, CONTROL_HEIGHT, CONTROL_ICON_SIZE, MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET,
+  SCREEN_GUTTER,
+} from "../constants/ui";
+import { formatStayLength } from "../utils/formatStay";
 import { AppIcon } from "./AppIcon";
+import { ButtonLabel } from "./ButtonLabel";
 
-interface Props {
+interface FilterToggleProps {
   /** Number of parking spots currently visible under the active filter. */
   count?: number;
 }
@@ -28,9 +38,21 @@ const FILTER_DOT: Record<FeeFilter, string> = {
 
 // The filter menu leaves this much of the screen below it visible.
 const MENU_MAX_HEIGHT_RATIO = 0.72;
+// The menu is this wide, or the screen minus its side margins if narrower.
+const MENU_MAX_WIDTH = 320;
+const CHIP_DOT_SIZE = 10;
 
-const SectionTitle = ({ children }: { children: string }) => (
-  <Text className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">{children}</Text>
+interface SectionTitleProps {
+  children: string;
+}
+
+const SectionTitle = ({ children }: SectionTitleProps) => (
+  <Text
+    className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500"
+    maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}
+  >
+    {children}
+  </Text>
 );
 
 // Filter pill next to the search bar: price, type, unverified data and stay
@@ -38,9 +60,10 @@ const SectionTitle = ({ children }: { children: string }) => (
 // "Map view" sheet (round button on the map).
 // No absolute positioning of the pill itself — parent (MapScreen header row)
 // controls placement; the menu drops down below it.
-export const FilterToggle: React.FC<Props> = ({ count }) => {
+export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
   const [open, setOpen] = useState(false);
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const menuWidth = Math.min(MENU_MAX_WIDTH, windowWidth - 2 * SCREEN_GUTTER);
   const feeFilter = useParkingStore((s) => s.feeFilter);
   const setFeeFilter = useParkingStore((s) => s.setFeeFilter);
   const includeUnverifiedFree = useParkingStore((s) => s.includeUnverifiedFree);
@@ -50,6 +73,9 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
   const hiddenKinds = useParkingStore((s) => s.hiddenKinds);
   const toggleKind = useParkingStore((s) => s.toggleKind);
   const active = feeFilter !== "all" || hiddenKinds.length > 0;
+  // "Free" alone would hide that unverified free parkings are included.
+  const withUnverified = feeFilter === "free" && includeUnverifiedFree;
+  const pillLabel = withUnverified ? FREE_WITH_UNVERIFIED_SHORT_LABEL : FEE_FILTER_SHORT_LABELS[feeFilter];
 
   return (
     <View>
@@ -57,30 +83,33 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
         onPress={() => setOpen((value) => !value)}
         activeOpacity={0.85}
         accessibilityRole="button"
-        accessibilityLabel={`Parking filter: ${FEE_FILTER_LABELS[feeFilter]}`}
-        className={`flex-row items-center gap-1.5 rounded-full px-3.5 shadow-md ${active ? "bg-blue-500" : "bg-white"}`}
-        style={{ height: CONTROL_HEIGHT }}
+        accessibilityLabel={`Parking filter: ${FEE_FILTER_LABELS[feeFilter]}${withUnverified ? ", including unverified" : ""}`}
+        className={`flex-row items-center gap-1.5 rounded-full px-3 shadow-md ${active ? "bg-blue-500" : "bg-white"}`}
+        style={{ minHeight: CONTROL_HEIGHT }}
       >
         <AppIcon name="options-outline" size={CONTROL_ICON_SIZE - 2} color={active ? "#FFFFFF" : "#334155"} />
-        <Text
+        <ButtonLabel
+          fit
           className={`font-semibold ${active ? "text-white" : "text-gray-700"}`}
           style={{ fontSize: CONTROL_FONT_SIZE }}
         >
-          {FEE_FILTER_LABELS[feeFilter]}
-        </Text>
+          {pillLabel}
+        </ButtonLabel>
         {count !== undefined && (
           <View className={`rounded-full px-2 py-0.5 ${active ? "bg-blue-400" : "bg-gray-100"}`}>
-            <Text className={`text-xs font-bold ${active ? "text-white" : "text-gray-600"}`}>
+            <ButtonLabel className={`text-xs font-bold ${active ? "text-white" : "text-gray-600"}`}>
               {count}
-            </Text>
+            </ButtonLabel>
           </View>
         )}
       </TouchableOpacity>
 
       {open && (
         <View
-          className="absolute right-0 w-80 rounded-2xl bg-white shadow-lg"
-          style={{ top: CONTROL_HEIGHT + 8, elevation: 12, maxHeight: windowHeight * MENU_MAX_HEIGHT_RATIO }}
+          className="absolute right-0 rounded-2xl bg-white shadow-lg"
+          style={{
+            top: CONTROL_HEIGHT + 8, elevation: 12, width: menuWidth, maxHeight: windowHeight * MENU_MAX_HEIGHT_RATIO,
+          }}
         >
           <ScrollView contentContainerStyle={{ padding: 14, gap: 14 }} showsVerticalScrollIndicator={false}>
             {/* Price */}
@@ -98,20 +127,24 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
                       className={`flex-row items-center gap-2 rounded-xl px-3 ${
                         selected ? "bg-blue-50 border border-blue-500" : "bg-gray-100 border border-gray-100"
                       }`}
-                      style={{ height: 40, width: "48%" }}
+                      style={{ minHeight: MIN_TAP_TARGET, width: "48%" }}
                     >
-                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: FILTER_DOT[filter] }} />
-                      <Text
-                        className={`text-sm font-semibold ${selected ? "text-blue-700" : "text-gray-800"}`}
-                        numberOfLines={1}
-                      >
+                      <View
+                        style={{
+                          width: CHIP_DOT_SIZE, height: CHIP_DOT_SIZE, borderRadius: CHIP_DOT_SIZE / 2,
+                          backgroundColor: FILTER_DOT[filter],
+                        }}
+                      />
+                      <ButtonLabel className={`text-sm font-semibold ${selected ? "text-blue-700" : "text-gray-800"}`} fit>
                         {FEE_FILTER_LABELS[filter]}
-                      </Text>
+                      </ButtonLabel>
                     </TouchableOpacity>
                   );
                 })}
               </View>
-              <Text className="mt-1 text-xs text-gray-500">{FILTER_HINTS[feeFilter]}</Text>
+              <Text className="mt-1 text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                {FILTER_HINTS[feeFilter]}
+              </Text>
             </View>
 
             {/* Type */}
@@ -126,19 +159,19 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
                       onPress={() => toggleKind(kind)}
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: shown }}
-                      className={`flex-1 flex-row items-center justify-center gap-1 rounded-xl ${
+                      className={`flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1 ${
                         shown ? "bg-blue-50 border border-blue-500" : "bg-gray-100 border border-gray-100"
                       }`}
-                      style={{ height: 40 }}
+                      style={{ minHeight: MIN_TAP_TARGET }}
                     >
                       <AppIcon
                         name={shown ? "checkmark-circle" : "ellipse-outline"}
                         size={16}
                         color={shown ? "#2563EB" : "#94A3B8"}
                       />
-                      <Text className={`text-sm font-semibold ${shown ? "text-blue-700" : "text-gray-500"}`}>
+                      <ButtonLabel className={`text-sm font-semibold ${shown ? "text-blue-700" : "text-gray-500"}`} fit>
                         {PARKING_KIND_GROUP_LABELS[kind]}
-                      </Text>
+                      </ButtonLabel>
                     </TouchableOpacity>
                   );
                 })}
@@ -148,8 +181,10 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
             {/* Unverified free */}
             <View className="flex-row items-center">
               <View className="flex-1 pr-2">
-                <Text className="text-sm font-semibold text-gray-800">Include unverified free</Text>
-                <Text className="text-xs text-gray-500">
+                <Text className="text-sm font-semibold text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                  Include unverified free
+                </Text>
+                <Text className="text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                   Free according to OpenStreetMap only — check signs on site
                 </Text>
               </View>
@@ -173,11 +208,11 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
                       className={`items-center justify-center rounded-full px-3 ${selected ? "bg-blue-500" : "bg-gray-100"}`}
-                      style={{ height: 32 }}
+                      style={{ minHeight: MIN_TAP_TARGET }}
                     >
-                      <Text className={`text-xs font-semibold ${selected ? "text-white" : "text-gray-700"}`}>
-                        {minutes < 60 ? `${minutes} min` : `${minutes / 60} h`}
-                      </Text>
+                      <ButtonLabel className={`text-xs font-semibold ${selected ? "text-white" : "text-gray-700"}`}>
+                        {formatStayLength(minutes)}
+                      </ButtonLabel>
                     </TouchableOpacity>
                   );
                 })}
@@ -188,9 +223,9 @@ export const FilterToggle: React.FC<Props> = ({ count }) => {
               onPress={() => setOpen(false)}
               accessibilityRole="button"
               className="items-center justify-center rounded-xl bg-blue-500"
-              style={{ height: 44 }}
+              style={{ minHeight: MIN_TAP_TARGET }}
             >
-              <Text className="text-sm font-bold text-white">Done</Text>
+              <ButtonLabel className="text-sm font-bold text-white">Done</ButtonLabel>
             </TouchableOpacity>
           </ScrollView>
         </View>

@@ -112,9 +112,23 @@ export function sourceLine(info: ResolvedFeeInfo, nowMs = Date.now()): string {
   return `Source: ${from}`;
 }
 
-/** Whether the user should be told to double-check signs on site. */
-export function needsSignCheck(info: ResolvedFeeInfo): boolean {
-  return !info.verified || info.stale || info.status === 'needs_review' || info.status === 'conditional';
+/**
+ * Whether the user should be told to double-check signs on site. With the
+ * arrival evaluation, a free verdict that is not (or no longer) backed by a
+ * valid confirmation also needs a sign check.
+ */
+export function needsSignCheck(info: ResolvedFeeInfo, evaluation?: ArrivalEvaluation): boolean {
+  if (!info.verified || info.stale || info.status === 'needs_review' || info.status === 'conditional') return true;
+  if (!evaluation) return false;
+  return (evaluation.verdict === 'free' || evaluation.verdict === 'free_limited') && !evaluation.verified;
+}
+
+/**
+ * The record is confirmed free, but the confirmation no longer counts (stale
+ * or expired) — show it like "not verified", never as verified free.
+ */
+export function confirmationExpired(info: ResolvedFeeInfo, evaluation: ArrivalEvaluation): boolean {
+  return toneForStatus(info.status) === 'free' && !evaluation.verified;
 }
 
 function clockText(ms: number): string {
