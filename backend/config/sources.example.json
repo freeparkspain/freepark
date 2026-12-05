@@ -1,0 +1,30 @@
+{
+  "sources": [
+    {
+      "id": "example-city-car-parks",
+      "kind": "official",
+      "name": "TEMPLATE — replace with a real, licensed dataset",
+      "cityId": "malaga",
+      "dataUrl": "https://example.org/replace-me.geojson",
+      "metadataUrl": null,
+      "datasetPageUrl": "https://example.org/replace-me",
+      "license": "CC BY 4.0",
+      "attribution": "Publisher name",
+      "termsUrl": null,
+      "reliability": 0.9,
+      "refreshTtlDays": 30,
+      "confirmTtlDays": 730,
+      "matchRadiusMeters": 60,
+      "note": "Template only. Every feature must be a GeoJSON Point in EPSG:4326.",
+      "mapping": {
+        "idProperty": "id",
+        "nameProperty": "name",
+        "capacityProperty": "capacity",
+        "kind": "garage",
+        "claim": "paid",
+        "access": "public",
+        "evidence": "Publisher lists this as a paid public car park"
+      }
+    }
+  ]
+}

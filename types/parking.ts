@@ -1,3 +1,5 @@
+import type { ResolvedFeeInfo } from '../shared/parking/model';
+
 export type ParkingType = 'free' | 'paid' | 'unknown';
 
 export interface ParkingSpot {
@@ -14,7 +16,8 @@ export interface ParkingSpot {
 
 export type RootStackParamList = {
   Map: undefined;
-  ParkingDetails: { spotId: string };
+  /** Details of a parking currently known to the map (server or OSM). */
+  ParkingDetails: { parkingId: string };
 };
 
 export interface LatLng {
@@ -35,6 +38,16 @@ export interface OsmParking {
   polygon:  LatLng[] | null;
   polyline: LatLng[] | null;
   tags:     Record<string, string>;
+  /** Server-resolved fee status (absent for parkings read directly from OSM). */
+  fee?:       ResolvedFeeInfo;
+  /** Routable entrance mapped by a source, when known. */
+  entrance?:  LatLng | null;
+  /** OSM element ('w123') behind a server parking, for geometry/access lookups. */
+  osmRef?:    string | null;
+  /** Where this record came from. Absent = OSM via Overpass (legacy cache). */
+  dataSource?: 'backend' | 'osm';
+  /** When the app fetched this record (ms since epoch). */
+  fetchedAt?: number;
 }
 
 export interface RouteInfo {

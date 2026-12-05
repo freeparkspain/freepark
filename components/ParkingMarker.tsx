@@ -2,7 +2,8 @@ import React, { memo, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { Marker } from 'react-native-maps';
 import { OsmParking } from '../types/parking';
-import { isPaidParking } from '../utils/parking';
+import { parkingTone } from '../utils/parkingFee';
+import { TONE_STYLES } from '../constants/feeTheme';
 
 // Single shared "parking" accent — badge, zone lines, filled zone and cluster
 // bubbles all draw from the same family, so the whole layer reads as one
@@ -31,7 +32,7 @@ function arePropsEqual(prev: Props, next: Props): boolean {
     prev.parking.id  === next.parking.id &&
     prev.parking.position.latitude === next.parking.position.latitude &&
     prev.parking.position.longitude === next.parking.position.longitude &&
-    isPaidParking(prev.parking.tags) === isPaidParking(next.parking.tags)
+    parkingTone(prev.parking) === parkingTone(next.parking)
   );
 }
 
@@ -40,7 +41,9 @@ function arePropsEqual(prev: Props, next: Props): boolean {
 function ParkingMarkerBase({
   parking, isSelected, onPress,
 }: Props) {
-  const paid = isPaidParking(parking.tags);
+  // Colour + glyph follow the resolved fee status (see constants/feeTheme).
+  const tone = parkingTone(parking);
+  const toneStyle = TONE_STYLES[tone];
 
   // ── tracksViewChanges warm-up ─────────────────────────────────────────────
   // Start true so the native layer commits the initial raster (correct size,
@@ -65,7 +68,7 @@ function ParkingMarkerBase({
     setTracksViews(true);
     const timer = setTimeout(() => setTracksViews(false), 150);
     return () => clearTimeout(timer);
-  }, [parking.id, isSelected, paid]);
+  }, [parking.id, isSelected, tone]);
 
   return (
     <Marker
@@ -93,20 +96,20 @@ function ParkingMarkerBase({
           style={[
             styles.ring,
             isSelected && styles.ringSelected,
-            paid && styles.ringPaid,
+            tone !== 'free' && tone !== 'likely' && { borderWidth: 2, borderColor: toneStyle.accent },
           ]}
         >
           <View
             style={[
               styles.badge,
               isSelected && styles.badgeSelected,
-              paid && (isSelected ? styles.badgePaidSelected : styles.badgePaid),
+              { backgroundColor: isSelected ? toneStyle.deep : toneStyle.accent },
             ]}
           >
             {/* Always the glyph — never a spinner. Loading is shown off-map by
                 the top GeometryLoadingBar, so markers never turn into spinners. */}
             <Text style={[styles.glyph, isSelected && styles.glyphSelected]}>
-              {paid ? '€' : 'P'}
+              {toneStyle.glyph}
             </Text>
           </View>
         </View>
@@ -148,11 +151,6 @@ const styles = StyleSheet.create({
     height:        40,
     borderRadius:  20,
   },
-  // Paid: orange border around the white ring — the at-a-glance "costs money" cue.
-  ringPaid: {
-    borderWidth: 2,
-    borderColor: PAID_ACCENT,
-  },
   badge: {
     width:           24,
     height:          24,
@@ -167,8 +165,6 @@ const styles = StyleSheet.create({
     borderRadius:    15,
     backgroundColor: PARKING_ACCENT_DEEP,
   },
-  badgePaid:         { backgroundColor: PAID_ACCENT },
-  badgePaidSelected: { backgroundColor: PAID_ACCENT_DEEP },
   glyph: {
     color:              '#ffffff',
     fontSize:           13,

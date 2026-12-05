@@ -2,6 +2,7 @@ import { useState, useRef, useCallback } from 'react';
 import { OsmParking } from '../types/parking';
 import { fetchParkingGeometry, GeometryResult } from '../services/overpassService';
 import { normalizeGeometryForParkingTags } from '../utils/parkingGeometry';
+import { osmElementIdOf } from '../utils/parkingFee';
 
 export type { GeometryResult };
 
@@ -25,8 +26,6 @@ export const useGeometryLoader = () => {
     setGeometry(null);
     setGeometryLoading(false);
 
-    if (parking.id.startsWith('n')) return null;
-
     if (parking.polygon || parking.polyline) {
       const embedded = normalizeGeometryForParkingTags(
         parking.tags,
@@ -37,6 +36,11 @@ export const useGeometryLoader = () => {
       setGeometry(embedded);
       return embedded;
     }
+
+    // Only OSM ways/relations have a ring to fetch; server parkings already
+    // carry their geometry and nodes are single points.
+    const osmId = osmElementIdOf(parking);
+    if (!osmId || osmId.startsWith('n')) return null;
 
     const cached = geometryCache.get(parking.id);
     if (cached) {
@@ -54,7 +58,7 @@ export const useGeometryLoader = () => {
 
     setGeometryLoading(true);
     try {
-      const fetched = await fetchParkingGeometry(parking.id, ctrl.signal);
+      const fetched = await fetchParkingGeometry(osmId, ctrl.signal);
       const result = normalizeGeometryForParkingTags(
         parking.tags,
         fetched.polygon,

@@ -1,12 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Dimensions, StyleSheet, View } from 'react-native';
 
-interface Props { visible: boolean; }
+interface Props {
+  visible: boolean;
+  /** Distance from the top of the screen (below the status bar). */
+  top?:    number;
+}
 
 const SCREEN_W = Dimensions.get('window').width;
 const BAR_W    = Math.round(SCREEN_W * 0.45); // sliding segment is 45 % of screen
 
-export const GeometryLoadingBar: React.FC<Props> = ({ visible }) => {
+export const GeometryLoadingBar: React.FC<Props> = ({ visible, top = 0 }) => {
   const translateX  = useRef(new Animated.Value(-BAR_W)).current;
   const animLoopRef = useRef<Animated.CompositeAnimation | null>(null);
 
@@ -36,7 +40,7 @@ export const GeometryLoadingBar: React.FC<Props> = ({ visible }) => {
 
   return (
     // pointerEvents="none" so the bar never intercepts map touches
-    <View style={styles.track} pointerEvents="none">
+    <View style={[styles.track, { top }]} pointerEvents="none">
       <Animated.View
         style={[styles.bar, { transform: [{ translateX }] }]}
       />

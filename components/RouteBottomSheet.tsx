@@ -5,13 +5,31 @@ import {
 } from 'react-native';
 import { SelectedDestination, RouteInfo, LatLng } from '../types/parking';
 import { formatDistance, formatDuration, haversineDistance } from '../utils/geo';
-import type { ParkingFeeStatus } from '../utils/parking';
 import { AppIcon, AppIconName } from './AppIcon';
+import {
+  ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS,
+} from '../constants/ui';
+
+/** Fee summary for a selected parking (built by MapScreen from shared rules). */
+export interface ParkingFeeSummary {
+  label:     string;
+  badgeBg:   string;
+  badgeText: string;
+  /** Verdict for now, e.g. "Free now, until 20:00". */
+  verdict:   string;
+  /** "Source: OpenStreetMap · updated 3 days ago". */
+  source:    string;
+  /** Show "check the signs" warning. */
+  warn:      boolean;
+}
 
 interface Props {
   destination:       SelectedDestination | null;
-  /** Explicit OSM fee classification; missing tags remain honestly unknown. */
-  parkingFeeStatus?: ParkingFeeStatus | null;
+  /** Fee status summary — only for parking destinations. */
+  parkingFee?:       ParkingFeeSummary | null;
+  onOpenDetails?:    () => void;
+  /** Shown under the route stats (e.g. public demo routing). */
+  routingNote?:      string | null;
   parkingAccessLabel?: string | null;
   parkingAccessLoading?: boolean;
   previewStatus:     'idle' | 'building' | 'ready' | 'error';
@@ -21,14 +39,17 @@ interface Props {
   routeError:        string | null;
   locationDenied:    boolean;
   onPreviewRoute:    () => void;
+  /** Start a prepared (previewed) route as a trip. */
   onStartRoute:      () => void;
+  /** One tap: build the route and start the trip with the parking assistant. */
+  onStartTrip:       () => void;
   onRequestLocation: () => void;
   onClose:           () => void;
 }
 
 // Compact two-stage sheet: show the full route first, then explicitly start
 // turn-by-turn guidance without covering much of the map.
-export const SHEET_HEIGHT = Platform.OS === 'ios' ? 264 : 248;
+export const SHEET_HEIGHT = Platform.OS === 'ios' ? 340 : 324;
 const ACCENT              = '#007AFF';
 
 const TYPE_ICON: Record<SelectedDestination['type'], AppIconName> = {
@@ -38,9 +59,9 @@ const TYPE_ICON: Record<SelectedDestination['type'], AppIconName> = {
 };
 
 export const RouteBottomSheet: React.FC<Props> = ({
-  destination, parkingFeeStatus, parkingAccessLabel, parkingAccessLoading = false,
+  destination, parkingFee, onOpenDetails, routingNote, parkingAccessLabel, parkingAccessLoading = false,
   previewStatus, routeInfo, userLocation, canNavigate, routeError,
-  locationDenied, onPreviewRoute, onStartRoute, onRequestLocation, onClose,
+  locationDenied, onPreviewRoute, onStartRoute, onStartTrip, onRequestLocation, onClose,
 }) => {
   const translateY = useRef(new Animated.Value(SHEET_HEIGHT)).current;
 
@@ -65,12 +86,15 @@ export const RouteBottomSheet: React.FC<Props> = ({
   // Location is acquired on demand. Parking waits for its final route target so
   // the preview and the navigation session always share the same destination.
   const previewDisabled = !canNavigate || parkingAccessLoading;
-  const previewLabel = parkingAccessLoading
+  const startLabel = parkingAccessLoading
     ? 'Preparing destination…'
     : !canNavigate
       ? 'No route provider configured'
-      : 'Show Route';
-  const previewIcon: AppIconName = !canNavigate ? 'settings-outline' : 'map-outline';
+      : 'Start trip';
+  const startIcon: AppIconName = !canNavigate ? 'settings-outline' : 'navigate';
+  const assistantHint = destination?.type === 'parking'
+    ? 'Navigates to this parking and keeps alternatives ready. Keep FreePark open while driving.'
+    : 'Looks for free parking near your destination as you drive. Keep FreePark open while driving.';
 
   return (
     <Animated.View
@@ -96,30 +120,28 @@ export const RouteBottomSheet: React.FC<Props> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Paid/free badge — only for parking destinations, from existing OSM
-              tags (no invented data). Blue = free, orange = paid (matches map). */}
-          {destination.type === 'parking' && parkingFeeStatus != null && (
-            <View style={[
-              styles.parkingBadge,
-              parkingFeeStatus === 'paid'
-                ? styles.parkingBadgePaid
-                : parkingFeeStatus === 'free'
-                  ? styles.parkingBadgeFree
-                  : styles.parkingBadgeUnknown,
-            ]}>
-              <Text style={[
-                styles.parkingBadgeText,
-                parkingFeeStatus === 'paid'
-                  ? styles.parkingBadgeTextPaid
-                  : parkingFeeStatus === 'free'
-                    ? styles.parkingBadgeTextFree
-                    : styles.parkingBadgeTextUnknown,
-              ]}>
-                {parkingFeeStatus === 'paid'
-                  ? '€ Paid parking'
-                  : parkingFeeStatus === 'free'
-                    ? 'P Free parking'
-                    : 'P Fee unknown'}
+          {/* Fee status — resolved by the shared rules (never "free" without a
+              source saying so). Colour matches the map marker. */}
+          {destination.type === 'parking' && parkingFee && (
+            <View style={styles.feeBlock}>
+              <View style={styles.feeRow}>
+                <View style={[styles.parkingBadge, { backgroundColor: parkingFee.badgeBg }]}>
+                  <Text style={[styles.parkingBadgeText, { color: parkingFee.badgeText }]}>{parkingFee.label}</Text>
+                </View>
+                <Text style={styles.feeVerdict} numberOfLines={1}>{parkingFee.verdict}</Text>
+                {onOpenDetails && (
+                  <TouchableOpacity
+                    onPress={onOpenDetails}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Parking details, sources and report"
+                  >
+                    <Text style={styles.detailsLink}>Details</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <Text style={styles.feeSource} numberOfLines={1}>
+                {parkingFee.warn ? 'Check signs on site · ' : ''}{parkingFee.source}
               </Text>
             </View>
           )}
@@ -157,12 +179,22 @@ export const RouteBottomSheet: React.FC<Props> = ({
 
               <TouchableOpacity
                 style={[styles.routeBtn, { backgroundColor: previewDisabled ? '#9CA3AF' : ACCENT }]}
-                onPress={previewDisabled ? undefined : onPreviewRoute}
+                onPress={previewDisabled ? undefined : onStartTrip}
                 activeOpacity={previewDisabled ? 1 : 0.85}
                 disabled={previewDisabled}
+                accessibilityRole="button"
               >
-                <AppIcon name={previewIcon} size={19} color="#FFFFFF" />
-                <Text style={styles.routeBtnText}>{previewLabel}</Text>
+                <AppIcon name={startIcon} size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
+                <Text style={styles.routeBtnText}>{startLabel}</Text>
+              </TouchableOpacity>
+              <Text style={styles.assistantHint}>{assistantHint}</Text>
+              <TouchableOpacity
+                onPress={previewDisabled ? undefined : onPreviewRoute}
+                disabled={previewDisabled}
+                hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.previewLink, previewDisabled && styles.previewLinkDisabled]}>Preview route first</Text>
               </TouchableOpacity>
             </>
           )}
@@ -181,7 +213,7 @@ export const RouteBottomSheet: React.FC<Props> = ({
                 <Text style={styles.errorText}>{routeError || 'Route unavailable'}</Text>
               </View>
               <TouchableOpacity style={styles.routeBtn} onPress={onPreviewRoute} activeOpacity={0.85}>
-                <AppIcon name="refresh-outline" size={19} color="#FFFFFF" />
+                <AppIcon name="refresh-outline" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
                 <Text style={styles.routeBtnText}>Try Again</Text>
               </TouchableOpacity>
             </>
@@ -200,9 +232,10 @@ export const RouteBottomSheet: React.FC<Props> = ({
                   <Text style={styles.etaLabel}>travel time</Text>
                 </View>
               </View>
+              {routingNote && <Text style={styles.routingNote} numberOfLines={1}>{routingNote}</Text>}
               <TouchableOpacity style={styles.routeBtn} onPress={onStartRoute} activeOpacity={0.85}>
-                <AppIcon name="navigate" size={19} color="#FFFFFF" />
-                <Text style={styles.routeBtnText}>Start Navigation</Text>
+                <AppIcon name="navigate" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
+                <Text style={styles.routeBtnText}>Start trip</Text>
               </TouchableOpacity>
             </>
           )}
@@ -250,18 +283,19 @@ const styles = StyleSheet.create({
   inlineStatus: {
     flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10,
   },
+  feeBlock: { marginBottom: 8 },
+  feeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   parkingBadge: {
-    alignSelf: 'flex-start',
     borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8,
-    marginBottom: 8,
   },
-  parkingBadgeFree: { backgroundColor: '#DBEAFE' },
-  parkingBadgePaid: { backgroundColor: '#FFEDD5' },
-  parkingBadgeUnknown: { backgroundColor: '#F1F5F9' },
   parkingBadgeText: { fontSize: 12, fontWeight: '700' },
-  parkingBadgeTextFree: { color: '#1D4ED8' },
-  parkingBadgeTextPaid: { color: '#C2410C' },
-  parkingBadgeTextUnknown: { color: '#475569' },
+  feeVerdict: { flex: 1, fontSize: 13, fontWeight: '600', color: '#1F2937' },
+  detailsLink: { fontSize: 13, fontWeight: '700', color: '#007AFF' },
+  feeSource: { fontSize: 11, color: '#64748B', marginTop: 4 },
+  routingNote: { fontSize: 11, color: '#92400E', textAlign: 'center', marginBottom: 6 },
+  assistantHint: { fontSize: 11, color: '#64748B', textAlign: 'center', marginTop: -2, marginBottom: 6 },
+  previewLink: { fontSize: 13, fontWeight: '700', color: ACCENT, textAlign: 'center' },
+  previewLinkDisabled: { color: '#9CA3AF' },
   accessRow: {
     flexDirection: 'row', alignItems: 'center', gap: 7,
     marginTop: -2, marginBottom: 7,
@@ -278,10 +312,10 @@ const styles = StyleSheet.create({
   locationHintText: { flex: 1, fontSize: 13, color: '#92400E' },
   routeBtn:  {
     backgroundColor: ACCENT,
-    borderRadius: 14, paddingVertical: 13, alignItems: 'center', justifyContent: 'center',
+    borderRadius: ACTION_BUTTON_RADIUS, height: ACTION_BUTTON_HEIGHT, alignItems: 'center', justifyContent: 'center',
     flexDirection: 'row', gap: 8, marginBottom: 8,
   },
-  routeBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  routeBtnText: { color: '#fff', fontSize: ACTION_BUTTON_FONT_SIZE, fontWeight: '700' },
   gmapsBtn: {
     borderRadius: 14, paddingVertical: 11,
     alignItems: 'center', borderWidth: 1.5, borderColor: '#34A853',
@@ -306,9 +340,9 @@ const styles = StyleSheet.create({
   },
   calculatingText: { fontSize: 14, color: '#64748B' },
   cancelBtn:    {
-    backgroundColor: '#FEE2E2', borderRadius: 14, paddingVertical: 13,
+    backgroundColor: '#FEE2E2', borderRadius: ACTION_BUTTON_RADIUS, height: ACTION_BUTTON_HEIGHT,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
     marginBottom: 8,
   },
-  cancelBtnText:{ color: '#DC2626', fontSize: 15, fontWeight: '700' },
+  cancelBtnText:{ color: '#DC2626', fontSize: ACTION_BUTTON_FONT_SIZE, fontWeight: '700' },
 });

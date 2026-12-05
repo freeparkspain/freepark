@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import { LatLng } from '../types/parking';
 import {
   LocationSample,
@@ -16,6 +17,8 @@ import { ExpoLocationProvider, LocationProvider } from '../navigation/locationPr
 import { etaEpochMs } from '../navigation/format';
 import { isFreshLocationSample, isValidLocationSample } from '../navigation/locationValidation';
 import { isUsablePreparedNavigationRoute } from '../navigation/services/routeValidator';
+import { GpsStatus, classifyGps, shouldRestartWatchOnResume } from '../navigation/gpsHealth';
+import { GPS_HEALTH_CONFIG } from '../constants/tripParking';
 import {
   createDefaultNavigationRepository,
   NavigationRepository,
@@ -40,10 +43,24 @@ export interface UseNavigation {
   routeRevision:   number;
   start:        (destination: LatLng) => Promise<void>;
   startPrepared: (destination: LatLng, route: NavigationRoute) => Promise<void>;
+  /** Re-route the RUNNING session to a new destination (e.g. a chosen parking). */
+  changeDestination: (destination: LatLng) => Promise<boolean>;
   stop:         () => void;
   toggleMute:   () => void;
+  /** Persistent voice setting; navigation keeps running when off. */
+  setVoiceEnabled: (enabled: boolean) => void;
+  /** Phrase spoken on arrival (the trip assistant knows if it is a parking). */
+  setArrivalMessage: (text: string) => void;
+  /** Speak an informational event (throttled, respects mute/settings). */
+  announce:     (key: string, text: string, options?: AnnounceOptions) => void;
   setFollowing: (following: boolean) => void;
   recenter:     () => void;
+}
+
+export interface AnnounceOptions {
+  cooldownMs?:    number;
+  category?:      string;
+  categoryGapMs?: number;
 }
 
 export function useNavigation(deps?: {
@@ -78,6 +95,16 @@ export function useNavigation(deps?: {
   const isMutedRef          = useRef(false);
   const isReroutingRef      = useRef(false);
   const activeRef           = useRef(false);
+  // GPS watchdog: when the last valid fix ARRIVED (device clock) and its accuracy.
+  const lastFixAtRef        = useRef<number | null>(null);
+  const lastAccuracyRef     = useRef<number | null>(null);
+  const gpsStatusRef        = useRef<GpsStatus>('ok');
+  const sessionIdRef        = useRef<number | null>(null);
+  const lastPositionRef     = useRef<LatLng | null>(null);
+  const arrivalMessageRef   = useRef('You have arrived at your destination');
+  // One watcher restart per GPS-loss episode (see the watchdog below).
+  const lostSinceRef        = useRef<number | null>(null);
+  const restartedForLossRef = useRef(false);
 
   const [state, setStateRaw]     = useState<NavigationState>({ kind: 'idle' });
   const stateRef                 = useRef<NavigationState>({ kind: 'idle' });
@@ -107,6 +134,8 @@ export function useNavigation(deps?: {
       isMuted:                      isMutedRef.current,
       isFollowingUser:              isFollowingRef.current,
       isRerouting:                  isReroutingRef.current,
+      travelledMeters:              progress.travelledMeters,
+      gpsStatus:                    gpsStatusRef.current,
     };
   }, []);
 
@@ -138,7 +167,7 @@ export function useNavigation(deps?: {
     teardown();
     // Announce after teardown, whose dispose() intentionally stops any stale
     // maneuver prompt. Otherwise the arrival phrase is cancelled immediately.
-    voiceRef.current.announceNow('You have arrived at your destination');
+    voiceRef.current.announceNow(arrivalMessageRef.current);
     if (dest) apply({ kind: 'arrived', destination: dest });
   }, [apply, teardown]);
 
@@ -176,6 +205,7 @@ export function useNavigation(deps?: {
     } catch (err) {
       // Aborted (superseded) or failed — keep guiding on the existing route.
       if (err instanceof Error && err.name === 'AbortError') return;
+      voiceRef.current.announceEvent('reroute-failed', 'Could not recalculate the route');
     } finally {
       if (sessionGuardRef.current.isCurrent(sessionId)) {
         if (routeAbortRef.current === ctrl) routeAbortRef.current = null;
@@ -195,6 +225,15 @@ export function useNavigation(deps?: {
     ) return;
     const engine = engineRef.current;
     if (!activeRef.current || !engine) return;
+
+    lastFixAtRef.current = Date.now();
+    lastAccuracyRef.current = sample.accuracyMeters;
+    lastPositionRef.current = sample.position;
+    const health = classifyGps(lastFixAtRef.current, sample.accuracyMeters, Date.now(), GPS_HEALTH_CONFIG);
+    if (gpsStatusRef.current === 'lost' && health !== 'lost') {
+      voiceRef.current.announceEvent('gps-restored', 'GPS signal restored');
+    }
+    gpsStatusRef.current = health;
 
     setLocation(sample);
 
@@ -233,8 +272,23 @@ export function useNavigation(deps?: {
     // ordinary accuracy fluctuations. Continuing would leave a route UI with no
     // live car updates, so terminate this session and offer Retry.
     teardown();
-    apply({ kind: 'error', message: err.message, recoverable: err.recoverable });
+    apply({ kind: 'error', message: err.message, recoverable: err.recoverable, reason: err.reason });
   }, [apply, teardown]);
+
+  const startWatching = useCallback(async (sessionId: number) => {
+    try {
+      const stopWatch = await providerRef.current.watch(
+        (sample) => handleSample(sample, sessionId),
+        (error) => onLocationError(error, sessionId),
+      );
+      sessionGuardRef.current.adoptWatch(sessionId, stopWatch);
+    } catch {
+      onLocationError(
+        new NavigationError('Could not start live location tracking', true),
+        sessionId,
+      );
+    }
+  }, [handleSample, onLocationError]);
 
   const startInternal = useCallback(async (
     dest: LatLng,
@@ -242,6 +296,13 @@ export function useNavigation(deps?: {
   ) => {
     teardown();
     const sessionId = sessionGuardRef.current.begin();
+    sessionIdRef.current = sessionId;
+    lastFixAtRef.current = null;
+    lastAccuracyRef.current = null;
+    lastPositionRef.current = null;
+    gpsStatusRef.current = 'ok';
+    lostSinceRef.current = null;
+    restartedForLossRef.current = false;
     setSessionRevision((revision) => revision + 1);
     activeRef.current = true;
     destinationRef.current = dest;
@@ -262,19 +323,28 @@ export function useNavigation(deps?: {
     if (!granted) {
       activeRef.current = false;
       sessionGuardRef.current.complete(sessionId);
-      apply({ kind: 'error', message: 'Location access denied. Enable it in Settings', recoverable: true });
+      apply({ kind: 'error', message: 'Location access is off for FreePark. Allow it in Settings', recoverable: true, reason: 'permission' });
       return;
     }
 
     const current = await providerRef.current.getCurrent();
     if (!sessionGuardRef.current.isCurrent(sessionId)) return;
     if (!current || !isFreshLocationSample(current, Date.now())) {
+      const servicesOn = providerRef.current.servicesEnabled
+        ? await providerRef.current.servicesEnabled()
+        : true;
+      if (!sessionGuardRef.current.isCurrent(sessionId)) return;
       activeRef.current = false;
       sessionGuardRef.current.complete(sessionId);
-      apply({ kind: 'error', message: 'Could not determine your location. Check your GPS', recoverable: true });
+      apply(servicesOn
+        ? { kind: 'error', message: 'Could not determine your location. Move to open sky and retry', recoverable: true, reason: 'no_fix' }
+        : { kind: 'error', message: 'Location services are off. Turn them on in Settings', recoverable: true, reason: 'location_off' });
       return;
     }
     setLocation(current);
+    lastFixAtRef.current = Date.now();
+    lastAccuracyRef.current = current.accuracyMeters;
+    lastPositionRef.current = current.position;
 
     apply({ kind: 'buildingRoute' });
     const preparedIsUsable = isUsablePreparedNavigationRoute(preparedRoute);
@@ -312,20 +382,10 @@ export function useNavigation(deps?: {
     const progress = engineRef.current!.computeProgress(current.position, 0);
     travelledRef.current = progress.travelledMeters;
     apply(buildNavigating(progress));
+    voiceRef.current.announceEvent('nav-start', 'Navigation started', { cooldownMs: 5_000 });
 
-    try {
-      const stopWatch = await providerRef.current.watch(
-        (sample) => handleSample(sample, sessionId),
-        (error) => onLocationError(error, sessionId),
-      );
-      sessionGuardRef.current.adoptWatch(sessionId, stopWatch);
-    } catch {
-      onLocationError(
-        new NavigationError('Could not start live location tracking', true),
-        sessionId,
-      );
-    }
-  }, [apply, applyRoute, buildNavigating, config, handleSample, onLocationError, teardown]);
+    await startWatching(sessionId);
+  }, [apply, applyRoute, buildNavigating, config, startWatching, teardown]);
 
   const start = useCallback(
     (dest: LatLng) => startInternal(dest, null),
@@ -336,6 +396,45 @@ export function useNavigation(deps?: {
     (dest: LatLng, preparedRoute: NavigationRoute) => startInternal(dest, preparedRoute),
     [startInternal],
   );
+
+  const changeDestination = useCallback(async (dest: LatLng): Promise<boolean> => {
+    const sessionId = sessionIdRef.current;
+    const from = lastPositionRef.current;
+    if (!activeRef.current || sessionId === null || !sessionGuardRef.current.isCurrent(sessionId) || !from) {
+      await startInternal(dest, null);
+      return stateRef.current.kind === 'navigating';
+    }
+    const previous = destinationRef.current;
+    routeAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    routeAbortRef.current = ctrl;
+    const reqId = ++routeRequestIdRef.current;
+    isReroutingRef.current = true;
+    if (stateRef.current.kind === 'navigating') apply({ ...stateRef.current, isRerouting: true });
+    try {
+      const fresh = await repositoryRef.current.getRoute(from, dest, ctrl.signal);
+      if (routeRequestIdRef.current !== reqId || !activeRef.current || !sessionGuardRef.current.isCurrent(sessionId)) {
+        return false;
+      }
+      destinationRef.current = dest;
+      setDestination(dest);
+      rerouteRef.current?.reset();
+      applyRoute(fresh);
+      voiceRef.current.announceNow('Heading to the selected parking');
+      return true;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return false;
+      destinationRef.current = previous;
+      voiceRef.current.announceEvent('retarget-failed', 'Could not build a route to that parking');
+      return false;
+    } finally {
+      if (sessionGuardRef.current.isCurrent(sessionId)) {
+        if (routeAbortRef.current === ctrl) routeAbortRef.current = null;
+        isReroutingRef.current = false;
+        if (stateRef.current.kind === 'navigating') apply({ ...stateRef.current, isRerouting: false });
+      }
+    }
+  }, [apply, applyRoute, startInternal]);
 
   const stop = useCallback(() => {
     teardown();
@@ -364,6 +463,73 @@ export function useNavigation(deps?: {
 
   const recenter = useCallback(() => setFollowing(true), [setFollowing]);
 
+  const setVoiceEnabled = useCallback((enabled: boolean) => {
+    voiceRef.current.setEnabled(enabled);
+  }, []);
+
+  const setArrivalMessage = useCallback((text: string) => {
+    arrivalMessageRef.current = text;
+  }, []);
+
+  const announce = useCallback((key: string, text: string, options?: AnnounceOptions) => {
+    if (!activeRef.current) return;
+    voiceRef.current.announceEvent(key, text, options);
+  }, []);
+
+  const isActive = state.kind !== 'idle';
+
+  // GPS watchdog: surface lost/weak signal while navigating.
+  useEffect(() => {
+    if (!isActive) return;
+    const timer = setInterval(() => {
+      if (!activeRef.current || stateRef.current.kind !== 'navigating') return;
+      const now = Date.now();
+      const health = classifyGps(lastFixAtRef.current, lastAccuracyRef.current, now, GPS_HEALTH_CONFIG);
+      if (health === 'lost') {
+        lostSinceRef.current = lostSinceRef.current ?? now;
+        // A watcher that went silent (OS hiccup, tunnel exit) is restarted
+        // once per loss episode instead of waiting forever.
+        const sessionId = sessionIdRef.current;
+        if (!restartedForLossRef.current && sessionId !== null
+            && now - lostSinceRef.current >= GPS_HEALTH_CONFIG.restartWatchAfterLostMs) {
+          restartedForLossRef.current = true;
+          void startWatching(sessionId);
+        }
+      } else {
+        lostSinceRef.current = null;
+        restartedForLossRef.current = false;
+      }
+      if (health === gpsStatusRef.current) return;
+      if (health === 'lost') voiceRef.current.announceEvent('gps-lost', 'GPS signal lost. Guidance continues when it returns');
+      gpsStatusRef.current = health;
+      apply({ ...stateRef.current, gpsStatus: health });
+    }, GPS_HEALTH_CONFIG.checkIntervalMs);
+    return () => clearInterval(timer);
+  }, [isActive, apply, startWatching]);
+
+  // App lifecycle: FreePark only tracks location in the foreground. When the
+  // app returns mid-trip and no fix arrives shortly, the watcher is restarted.
+  useEffect(() => {
+    if (!isActive) return;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const onChange = (next: AppStateStatus) => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      if (next !== 'active') return;
+      resumeTimer = setTimeout(() => {
+        const sessionId = sessionIdRef.current;
+        if (!activeRef.current || sessionId === null || !sessionGuardRef.current.isCurrent(sessionId)) return;
+        if (shouldRestartWatchOnResume(lastFixAtRef.current, Date.now(), GPS_HEALTH_CONFIG.resumeGraceMs)) {
+          void startWatching(sessionId);
+        }
+      }, GPS_HEALTH_CONFIG.resumeGraceMs);
+    };
+    const subscription = AppState.addEventListener('change', onChange);
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      subscription.remove();
+    };
+  }, [isActive, startWatching]);
+
   // Clean up GPS/TTS/coroutines on unmount — no leaks.
   useEffect(() => () => teardown(), [teardown]);
 
@@ -372,13 +538,17 @@ export function useNavigation(deps?: {
     route,
     location,
     destination,
-    isActive: state.kind !== 'idle',
+    isActive,
     sessionRevision,
     routeRevision,
     start,
     startPrepared,
+    changeDestination,
     stop,
     toggleMute,
+    setVoiceEnabled,
+    setArrivalMessage,
+    announce,
     setFollowing,
     recenter,
   };

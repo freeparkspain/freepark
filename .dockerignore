@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+.expo
+.git
+android
+ios
+assets
+__tests__
+backend/test
+infra/valhalla/custom_files
+*.log
+.env
+.env.*
+backend/.env
+backend/.env.*
+infra/.env

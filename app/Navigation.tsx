@@ -20,7 +20,10 @@ export const Navigation: React.FC = () => (
       <Stack.Screen
         name="Map"
         component={MapScreen}
-        options={{ title: 'FreePark' }}
+        // Full-screen map: the search row and buttons float over it and sit
+        // below the status bar themselves (safe-area insets). A stack header
+        // here covered them on iOS.
+        options={{ title: 'FreePark', headerShown: false }}
       />
       <Stack.Screen
         name="ParkingDetails"

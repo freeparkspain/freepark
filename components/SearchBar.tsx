@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { AppIcon } from "./AppIcon";
+import { CONTROL_FONT_SIZE, CONTROL_HEIGHT, CONTROL_ICON_SIZE } from "../constants/ui";
 import {
   LatestSearchRequest,
   SearchResult,
@@ -134,7 +135,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   return (
     // flex-1 — parent (MapScreen header row) controls position and width
     <View className="flex-1">
-      <View className="flex-row items-center bg-white rounded-full px-4 py-2.5 shadow-md">
+      <View className="flex-row items-center bg-white rounded-full px-4 shadow-md" style={{ height: CONTROL_HEIGHT }}>
         <TouchableOpacity
           onPress={handleSubmit}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -143,13 +144,15 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         >
           <AppIcon
             name="search-outline"
-            size={20}
+            size={CONTROL_ICON_SIZE}
             color="#334155"
             style={{ marginRight: 8 }}
           />
         </TouchableOpacity>
         <TextInput
-          className="flex-1 text-sm text-gray-800"
+          className="flex-1 text-gray-800"
+          // No platform padding: the row's fixed height centres the text.
+          style={{ fontSize: CONTROL_FONT_SIZE, paddingVertical: 0 }}
           placeholder="Search address..."
           placeholderTextColor="#9CA3AF"
           value={query}
@@ -175,7 +178,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           >
             <AppIcon
               name="close-circle-outline"
-              size={20}
+              size={CONTROL_ICON_SIZE}
               color="#94A3B8"
               style={{ marginLeft: 8 }}
             />

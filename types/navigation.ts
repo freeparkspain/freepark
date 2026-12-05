@@ -109,9 +109,16 @@ export type NavigationState =
       isMuted:                      boolean;
       isFollowingUser:              boolean;
       isRerouting:                  boolean;
+      /** Distance already driven along the current route. */
+      travelledMeters:              number;
+      /** Live GPS quality (lost = no fix for a while). */
+      gpsStatus:                    'ok' | 'weak' | 'lost';
     }
   | { kind: 'arrived'; destination: LatLng }
-  | { kind: 'error'; message: string; recoverable: boolean };
+  | { kind: 'error'; message: string; recoverable: boolean; reason?: NavigationErrorReason };
+
+/** Why navigation could not run — lets the UI offer the right fix. */
+export type NavigationErrorReason = 'permission' | 'location_off' | 'no_fix' | 'route';
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -121,6 +128,21 @@ export interface RoutingConfig {
   /** Network timeout for a single routing request (ms). */
   requestTimeoutMs: number;
 }
+
+/** Self-hosted Valhalla (the primary routing engine). */
+export interface ValhallaConfig {
+  baseUrl: string;
+  requestTimeoutMs: number;
+  /** BCP-47 language for Valhalla's maneuver instructions. */
+  language: string;
+}
+
+/**
+ * Which routing engine builds routes. `valhalla` is the production path;
+ * `osrm` is an explicit, configured fallback (public demo = development only).
+ * Google Directions is not used anywhere.
+ */
+export type RoutingProvider = 'valhalla' | 'osrm';
 
 export interface NavigationConfig {
   offRouteThresholdMeters:       number;
@@ -193,6 +215,7 @@ export class NavigationError extends Error {
   constructor(
     message: string,
     readonly recoverable: boolean = true,
+    readonly reason?: NavigationErrorReason,
   ) {
     super(message);
     this.name = 'NavigationError';

@@ -1,4 +1,5 @@
 import { OsmParking } from '../types/parking';
+import { ParkingKindGroup } from '../constants/mapDisplay';
 
 // ─── OSM parking tag helpers ──────────────────────────────────────────────────
 // Shared so the marker, the free/paid filter, the suggestion card and the
@@ -33,4 +34,33 @@ export function isRestrictedParking(tags: Record<string, string>): boolean {
 /** Display name for a parking spot, preferring English, falling back to a label. */
 export function parkingName(p: OsmParking): string {
   return p.tags.name ?? p.tags['name:en'] ?? p.tags['name:ru'] ?? 'Parking';
+}
+
+/** Plain-language kind of parking, from OSM tags (or the server's kind). */
+export function parkingKindLabel(tags: Record<string, string>): string {
+  const kind = tags.__kind;
+  const parking = (tags.parking ?? '').toLowerCase();
+  if (tags.__parking_geometry === 'street' || kind === 'street'
+      || ['street_side', 'lane', 'on_kerb', 'half_on_kerb', 'street'].includes(parking)) return 'Street parking';
+  if (parking === 'underground' || kind === 'underground') return 'Underground garage';
+  if (parking === 'multi-storey' || kind === 'multi_storey') return 'Multi-storey car park';
+  if (kind === 'garage' || parking === 'garage_boxes') return 'Garage';
+  if (parking === 'surface' || kind === 'surface') return 'Car park';
+  return 'Parking';
+}
+
+/** Kind group for the "Type" filter (same reading of the tags as the label). */
+export function parkingKindGroup(tags: Record<string, string>): ParkingKindGroup {
+  const label = parkingKindLabel(tags);
+  if (label === 'Street parking') return 'street';
+  if (label === 'Underground garage' || label === 'Multi-storey car park' || label === 'Garage') return 'garage';
+  return 'lot';
+}
+
+/**
+ * Name to show in lists: the mapped name (for street parking this is the
+ * street) or, when unnamed, its kind — never a meaningless "Parking" twice.
+ */
+export function parkingDisplayName(p: OsmParking): string {
+  return p.tags.name ?? p.tags['name:es'] ?? p.tags['name:en'] ?? parkingKindLabel(p.tags);
 }

@@ -1,0 +1,94 @@
+# FreePark server stack: PostgreSQL/PostGIS + API + import worker + Valhalla.
+#
+#   cp infra/.env.example infra/.env        # set real secrets
+#   ./infra/valhalla/prepare-region.sh      # optional: pre-download / clip road data
+#   docker compose --env-file infra/.env up -d --build
+#
+# Ports are bound to 127.0.0.1. To reach the API/Valhalla from a phone on your
+# LAN during development, change the bindings (see docs/RUNNING.md) — and put a
+# TLS reverse proxy in front for anything public.
+
+name: freepark
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: freepark
+      POSTGRES_USER: freepark
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U freepark -d freepark"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://freepark:${POSTGRES_PASSWORD}@db:5432/freepark
+      VALHALLA_URL: http://valhalla:8002
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      REPORT_HASH_SALT: ${REPORT_HASH_SALT:?set REPORT_HASH_SALT in infra/.env}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Migrations are idempotent and serialised by an advisory lock.
+    command: ["sh", "-c", "node dist/backend/src/cli/migrate.js && node dist/backend/src/index.js"]
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://freepark:${POSTGRES_PASSWORD}@db:5432/freepark
+      REPORT_HASH_SALT: ${REPORT_HASH_SALT:?set REPORT_HASH_SALT in infra/.env}
+      OVERPASS_USER_AGENT: ${OVERPASS_USER_AGENT:?set OVERPASS_USER_AGENT (with contact info) in infra/.env}
+      OVERPASS_URLS: ${OVERPASS_URLS:-https://overpass-api.de/api/interpreter}
+      IMPORT_INTERVAL_HOURS: ${IMPORT_INTERVAL_HOURS:-24}
+      RESOLVE_INTERVAL_MINUTES: ${RESOLVE_INTERVAL_MINUTES:-15}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    command: ["node", "dist/backend/src/jobs/worker.js"]
+
+  valhalla:
+    # Official scripted image: builds routing tiles from the PBF on first start
+    # (can take a while and several GB of RAM), then serves /route, /status, …
+    image: ghcr.io/valhalla/valhalla-scripted:3.9.1
+    restart: unless-stopped
+    environment:
+      # Region to route in. Default: Andalucía (~195 MB). Space-separated list allowed.
+      tile_urls: ${VALHALLA_PBF_URL:-https://download.geofabrik.de/europe/spain/andalucia-latest.osm.pbf}
+      use_tiles_ignore_pbf: "True"
+      force_rebuild: "False"
+      build_elevation: "False"
+      build_admins: "True"
+      build_time_zones: "True"
+      build_transit: "False"
+      serve_tiles: "True"
+      server_threads: ${VALHALLA_THREADS:-2}
+    volumes:
+      - ./infra/valhalla/custom_files:/custom_files
+    ports:
+      - "127.0.0.1:8002:8002"
+
+volumes:
+  pgdata:

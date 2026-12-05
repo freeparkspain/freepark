@@ -1,28 +1,31 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { SELECTED_ZONE, SELECTED_ZONE_PAID } from '../constants/parkingZoneTheme';
+import { selectedZoneStyle, zoneStyle } from '../constants/parkingZoneTheme';
+import { TONE_STYLES } from '../constants/feeTheme';
 import { NAV_ROUTE_STYLE } from '../constants/navigationTheme';
 
-describe('Parking zone renders as a translucent AREA (blue free / orange paid)', () => {
-  // Zones only render while browsing — never during turn-by-turn navigation
-  // (parking is hidden then), so they never sit beside the route. The zone is
-  // a translucent-fill area (the route has no fill), and the free zone is blue
-  // to match the "P" marker.
-  it('free zone is blue (matches the P marker), paid zone is orange', () => {
-    expect(SELECTED_ZONE.stroke.toLowerCase()).toBe('#0a5fd6');     // deep blue
-    expect(SELECTED_ZONE_PAID.stroke.toLowerCase()).toBe('#c2410c'); // deep orange
+describe('Parking zone renders as a translucent AREA in its fee-status colour', () => {
+  // Zones are the zone's own status colour: green free, blue fee-unknown,
+  // orange paid. The selected zone keeps that colour with a stronger look.
+  it('free zone is green, unknown zone is blue, paid zone is orange', () => {
+    expect(zoneStyle('free').stroke).toBe(TONE_STYLES.free.accent);
+    expect(zoneStyle('unknown').stroke.toLowerCase()).toBe('#1a73e8');
+    expect(selectedZoneStyle('paid').stroke.toLowerCase()).toBe('#c2410c');
+    expect(selectedZoneStyle('unknown').stroke).not.toBe(selectedZoneStyle('free').stroke);
   });
 
   it('zone outline is thinner than the route main line (reads as an area, not a path)', () => {
-    expect(SELECTED_ZONE.width).toBeLessThan(NAV_ROUTE_STYLE.mainWidth);
-    expect(SELECTED_ZONE_PAID.width).toBeLessThan(NAV_ROUTE_STYLE.mainWidth);
+    expect(selectedZoneStyle('free').width).toBeLessThan(NAV_ROUTE_STYLE.mainWidth);
+    expect(zoneStyle('paid').width).toBeLessThan(selectedZoneStyle('paid').width);
   });
 
-  it('zone has a translucent fill, while the route line has no fill', () => {
+  it('zone has a translucent fill (stronger when selected), while the route line has no fill', () => {
     const alpha = (rgba: string) => Number(rgba.replace(/rgba?\(|\)/g, '').split(',')[3]);
-    expect(alpha(SELECTED_ZONE.fill)).toBeGreaterThan(0);
-    expect(alpha(SELECTED_ZONE.fill)).toBeLessThan(0.5);
-    expect(alpha(SELECTED_ZONE_PAID.fill)).toBeGreaterThan(0);
+    for (const tone of ['free', 'likely', 'conditional', 'paid', 'unknown', 'review'] as const) {
+      expect(alpha(zoneStyle(tone).fill)).toBeGreaterThan(0);
+      expect(alpha(selectedZoneStyle(tone).fill)).toBeGreaterThan(alpha(zoneStyle(tone).fill));
+      expect(alpha(selectedZoneStyle(tone).fill)).toBeLessThan(0.5);
+    }
     // The route style exposes no fill at all.
     expect((NAV_ROUTE_STYLE as { fill?: string }).fill).toBeUndefined();
   });
@@ -34,9 +37,11 @@ describe('BUG 7 — no loading spinner is rendered inside a parking marker', () 
     expect(src).not.toContain('ActivityIndicator');
   });
 
-  it('ParkingMarker always renders the P/€ glyph (no loading branch)', () => {
+  it('ParkingMarker always renders its fee-status glyph (no loading branch)', () => {
     const src = readFileSync(join(__dirname, '../components/ParkingMarker.tsx'), 'utf8');
-    expect(src).toContain("paid ? '€' : 'P'");
+    // The glyph comes from the static fee theme (P / € / !), never a loading state.
+    expect(src).toContain('{toneStyle.glyph}');
+    for (const tone of Object.values(TONE_STYLES)) expect(tone.glyph).toMatch(/^(P|€|!)$/);
     // No isLoadingGeometry prop remains that could gate a spinner.
     expect(src).not.toContain('isLoadingGeometry');
   });

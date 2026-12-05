@@ -1,5 +1,6 @@
 import React from 'react';
 import { TouchableOpacity, View, StyleSheet } from 'react-native';
+import { ROUND_BUTTON_SIZE, SCREEN_GUTTER } from '../constants/ui';
 
 interface Props {
   onPress: () => void;
@@ -26,13 +27,13 @@ export const NavigationRecenterButton: React.FC<Props> = ({ onPress, bottom }) =
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
-    right: 16,
+    right: SCREEN_GUTTER,
     zIndex: 10001,
   },
   button: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: ROUND_BUTTON_SIZE,
+    height: ROUND_BUTTON_SIZE,
+    borderRadius: ROUND_BUTTON_SIZE / 2,
     backgroundColor: '#ffffff',
     alignItems: 'center',
     justifyContent: 'center',
@@ -46,9 +47,9 @@ const styles = StyleSheet.create({
   glyph: {
     width: 0,
     height: 0,
-    borderLeftWidth: 10,
-    borderRightWidth: 10,
-    borderBottomWidth: 18,
+    borderLeftWidth: 9,
+    borderRightWidth: 9,
+    borderBottomWidth: 16,
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
     borderBottomColor: '#0A5FD6',

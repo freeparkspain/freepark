@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import MapView from 'react-native-maps';
+import MapView, { Camera, Region } from 'react-native-maps';
 import { LatLng } from '../types/parking';
 import {
   MapEdgePadding,
   MapViewportLayout,
   NavigationCameraMode,
 } from '../types/navigation';
-import { NAVIGATION_CAMERA_CONFIG, CAR_TRACKING_CONFIG } from '../constants/navigation';
+import { NAVIGATION_CAMERA_CONFIG, CAR_TRACKING_CONFIG, NAV_FOCUS_PARKING_ZOOM } from '../constants/navigation';
 import {
+  DEFAULT_APPLE_ALTITUDE_PER_VISIBLE_METER,
+  appleAltitudeCalibration,
+  appleAltitudeForZoom,
+  carVerticalRatio,
   computeMapPadding,
   defaultMapPadding,
   drivingZoom,
@@ -25,6 +29,28 @@ import { isValidCoordinate } from '../navigation/services/routeValidator';
 // the camera stops chasing the car but everything else keeps running.
 // Google Maps' native `isGesture` signal prevents animateCamera completions from
 // being mistaken for user gestures.
+//
+// Apple Maps (Expo Go on iOS) ignores a camera `zoom` — every camera move is
+// converted to an `altitude` there (see cameraLogic), otherwise the navigator
+// would never zoom in to the car.
+
+// Latest Apple Maps calibration (shared by every map instance in the app).
+let appleAltitudePerVisibleMeter = DEFAULT_APPLE_ALTITUDE_PER_VISIBLE_METER;
+
+/**
+ * Measure MapKit's altitude ↔ visible-ground ratio from a settled, flat
+ * browsing map. Cheap; call after the map settles (not per frame).
+ */
+export async function calibrateAppleMapsCamera(map: MapView | null, region: Region): Promise<void> {
+  if (!map) return;
+  try {
+    const camera = await map.getCamera();
+    const ratio = appleAltitudeCalibration(camera.altitude ?? 0, camera.pitch, region.latitudeDelta, camera.heading);
+    if (ratio !== null) appleAltitudePerVisibleMeter = ratio;
+  } catch {
+    /* getCamera unsupported here — keep the previous ratio */
+  }
+}
 
 export interface UseNavigationCameraParams {
   mapRef:                React.RefObject<MapView | null>;
@@ -39,6 +65,10 @@ export interface UseNavigationCameraParams {
   gpsBearing:            number | null;
   speedMps:              number | null;
   distanceToNextManeuverMeters: number | null;
+  /** Remaining route distance — the camera eases in near the destination. */
+  remainingDistanceMeters?: number | null;
+  /** Apple Maps provider (Expo Go on iOS): zoom is sent as altitude. */
+  appleMaps?: boolean;
 }
 
 export interface UseNavigationCameraResult {
@@ -47,16 +77,24 @@ export interface UseNavigationCameraResult {
   recenter:                   () => void;
   enterFreeMode:              () => void;
   showOverview:               (remainingCoordinates: LatLng[]) => void;
+  /** Free mode, camera on one point at street zoom (a tapped parking). */
+  focusOn:                    (point: LatLng, zoom?: number) => void;
+  /** Free mode, camera framing several points (car + nearby parkings). */
+  showPoints:                 (points: LatLng[], extraBottomPadding?: number) => void;
   handleRegionChangeComplete: (isGesture?: boolean) => void;
 }
 
 const config = NAVIGATION_CAMERA_CONFIG;
+// Street-level, flat view shown when a trip ends.
+const AFTER_TRIP_ZOOM = 16.5;
 
 export function useNavigationCamera(params: UseNavigationCameraParams): UseNavigationCameraResult {
   const {
     mapRef, layout, carPosition, carBearing, matchedSegmentBearing,
     routeCoordinates, navigationActive, navigationSessionRevision, gpsBearing, speedMps,
     distanceToNextManeuverMeters,
+    remainingDistanceMeters = null,
+    appleMaps = false,
   } = params;
 
   const [cameraMode, setCameraMode] = useState<NavigationCameraMode>('following');
@@ -69,20 +107,30 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
   // dropping the route). Now the camera only moves when the car actually moves.
   const speedRef = useRef(speedMps);
   speedRef.current = speedMps;
-  const maneuverDistanceRef = useRef(distanceToNextManeuverMeters);
-  maneuverDistanceRef.current = distanceToNextManeuverMeters;
+  // Latest zoom inputs (next maneuver + remaining route), same stable-callback idea.
+  const zoomInputsRef = useRef({ maneuver: distanceToNextManeuverMeters, remaining: remainingDistanceMeters });
+  zoomInputsRef.current = { maneuver: distanceToNextManeuverMeters, remaining: remainingDistanceMeters };
+
+  // One camera description for both engines: Google takes `zoom`, Apple Maps
+  // the equivalent `altitude`.
+  const mapHeight = layout.height;
+  const cameraFor = useCallback((center: LatLng, zoom: number, heading: number, pitch: number): Camera => (
+    appleMaps
+      ? { center, heading, pitch, altitude: appleAltitudeForZoom(zoom, center.latitude, mapHeight, appleAltitudePerVisibleMeter, pitch) }
+      : { center, heading, pitch, zoom }
+  ), [appleMaps, mapHeight]);
 
   const animateTo = useCallback((center: LatLng, heading: number) => {
     mapRef.current?.animateCamera(
-      {
+      cameraFor(
         center,
+        drivingZoom(speedRef.current, config.zoom, zoomInputsRef.current.maneuver, zoomInputsRef.current.remaining),
         heading,
-        pitch: config.pitch,
-        zoom: drivingZoom(speedRef.current, config.zoom, maneuverDistanceRef.current),
-      },
+        config.pitch,
+      ),
       { duration: config.animationDurationMs },
     );
-  }, [mapRef]);
+  }, [mapRef, cameraFor]);
 
   const enterFreeMode = useCallback(() => setCameraMode('free'), []);
 
@@ -103,6 +151,29 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
       animated: true,
     });
   }, [mapRef, layout]);
+
+  const focusOn = useCallback((point: LatLng, zoom: number = NAV_FOCUS_PARKING_ZOOM) => {
+    if (!isValidCoordinate(point)) return;
+    setCameraMode('free');
+    // Flat, keep the current driving direction so the map does not spin.
+    mapRef.current?.animateCamera(cameraFor(point, zoom, carBearing, 0), { duration: config.animationDurationMs });
+  }, [mapRef, cameraFor, carBearing]);
+
+  const showPoints = useCallback((points: LatLng[], extraBottomPadding = 0) => {
+    const valid = points.filter(isValidCoordinate);
+    if (valid.length === 0) return;
+    if (valid.length === 1) { focusOn(valid[0]); return; }
+    setCameraMode('free');
+    mapRef.current?.fitToCoordinates(valid, {
+      edgePadding: {
+        top:    layout.safeAreaTop + layout.topOverlayHeight + 40,
+        bottom: layout.safeAreaBottom + layout.bottomOverlayHeight + extraBottomPadding + 40,
+        left:   48,
+        right:  48,
+      },
+      animated: true,
+    });
+  }, [mapRef, layout, focusOn]);
 
   const recenter = useCallback(() => {
     const center = carPosition ?? routeCoordinates[0] ?? null;
@@ -189,13 +260,30 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
     }
   }, [navigationActive]);
 
+  // Leaving navigation: back to a flat, north-up map around the last car
+  // position (like Google Maps after a trip) — not a tilted, rotated view.
+  const wasNavigatingRef = useRef(navigationActive);
+  const lastCarRef = useRef<LatLng | null>(null);
+  useEffect(() => {
+    if (carPosition) lastCarRef.current = carPosition;
+  }, [carPosition]);
+  useEffect(() => {
+    const wasNavigating = wasNavigatingRef.current;
+    wasNavigatingRef.current = navigationActive;
+    if (!wasNavigating || navigationActive || !lastCarRef.current) return;
+    mapRef.current?.animateCamera(
+      cameraFor(lastCarRef.current, AFTER_TRIP_ZOOM, 0, 0),
+      { duration: config.animationDurationMs },
+    );
+  }, [navigationActive, mapRef, cameraFor]);
+
   // Keep a SINGLE padding for the whole navigation session (both following and
   // free) so panning — which flips following→free — doesn't change mapPadding.
   // A mapPadding change forces react-native-maps to re-layout its overlays,
   // which was making the route + parking markers momentarily vanish on pan.
   const mapPadding = useMemo(
     () => navigationActive
-      ? computeMapPadding(layout, config.carVerticalPositionRatio)
+      ? computeMapPadding(layout, carVerticalRatio(layout, config.carVerticalPositionRatio))
       : defaultMapPadding(layout),
     [
       navigationActive,
@@ -208,5 +296,7 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
     ],
   );
 
-  return { cameraMode, mapPadding, recenter, enterFreeMode, showOverview, handleRegionChangeComplete };
+  return {
+    cameraMode, mapPadding, recenter, enterFreeMode, showOverview, focusOn, showPoints, handleRegionChangeComplete,
+  };
 }

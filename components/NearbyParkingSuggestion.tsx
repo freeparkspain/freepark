@@ -2,8 +2,10 @@ import React from 'react';
 import { TouchableOpacity, Text, View, StyleSheet, Platform } from 'react-native';
 import { OsmParking } from '../types/parking';
 import { formatDistance } from '../utils/geo';
-import { parkingFeeStatus, parkingName } from '../utils/parking';
-import { PARKING_ACCENT, PARKING_ACCENT_DEEP } from './ParkingMarker';
+import { parkingName } from '../utils/parking';
+import { parkingTone } from '../utils/parkingFee';
+import { TONE_STYLES } from '../constants/feeTheme';
+import { PARKING_ACCENT_DEEP } from './ParkingMarker';
 import { AppIcon } from './AppIcon';
 
 interface Props {
@@ -24,7 +26,7 @@ interface Props {
 // what tapping the marker would — opens the same detail sheet with the same
 // "navigate" action — so there's nothing new to learn.
 export const NearbyParkingSuggestion: React.FC<Props> = ({ parking, distanceMeters, onPress }) => {
-  const fee = parkingFeeStatus(parking.tags);
+  const tone = TONE_STYLES[parkingTone(parking)];
 
   return (
     <TouchableOpacity
@@ -32,18 +34,15 @@ export const NearbyParkingSuggestion: React.FC<Props> = ({ parking, distanceMete
       activeOpacity={0.85}
       style={styles.card}
     >
-      <View style={styles.badge}>
-        <Text style={styles.glyph}>P</Text>
+      <View style={[styles.badge, { backgroundColor: tone.accent }]}>
+        <Text style={styles.glyph}>{tone.glyph}</Text>
       </View>
       <View style={styles.textCol}>
         <Text style={styles.title} numberOfLines={1}>
           Nearest Parking · {formatDistance(distanceMeters / 1000)}
         </Text>
         <Text style={styles.subtitle} numberOfLines={1}>
-          {parkingName(parking)}
-          {fee === 'free' ? ' · Free' : ''}
-          {fee === 'paid' ? ' · Paid' : ''}
-          {fee === 'unknown' ? ' · Fee unknown' : ''}
+          {parkingName(parking)} · {tone.label}
         </Text>
       </View>
       <AppIcon
@@ -75,7 +74,6 @@ const styles = StyleSheet.create({
     width:           32,
     height:          32,
     borderRadius:    16,
-    backgroundColor: PARKING_ACCENT,
     justifyContent:  'center',
     alignItems:      'center',
   },

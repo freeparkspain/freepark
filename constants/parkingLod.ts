@@ -40,6 +40,41 @@ export const PARKING_LOD_PRESENTATION: Record<ParkingLod, ParkingLodPresentation
   },
 };
 
+/** What ParkingLayer draws for the user's display choice at a given LOD. */
+export interface ParkingLayerPresentation extends ParkingLodPresentation {
+  /** Individual parkings without a drawable shape: "P" badge or small dot. */
+  pointStyle: 'badge' | 'dot';
+  /** Highlight the selected parking's own zone. */
+  showSelectedZone: boolean;
+  /** "area": filled zones + thick kerb lines; "line": outlines + thin lines. */
+  shapeStyle: 'area' | 'line';
+}
+
+/**
+ * "markers": "P" badges (and clusters) at every zoom; the selected parking's
+ * zone is still highlighted once zoomed in. "zones" / "lines": shapes from
+ * street zoom, clusters further out; parkings without a shape are dots, never
+ * "P" badges. "lines" draws the same shapes as neat thin outlines.
+ */
+export function parkingLayerPresentation(
+  display: 'zones' | 'lines' | 'markers',
+  lod: ParkingLod,
+): ParkingLayerPresentation {
+  if (display === 'markers') {
+    return {
+      showMarkers: true, showZones: false, simplifyZones: false,
+      pointStyle: 'badge', showSelectedZone: lod !== 'low', shapeStyle: 'area',
+    };
+  }
+  const base = PARKING_LOD_PRESENTATION[lod];
+  return {
+    ...base,
+    pointStyle: 'dot',
+    showSelectedZone: base.showZones,
+    shapeStyle: display === 'lines' ? 'line' : 'area',
+  };
+}
+
 // Approximate Web-Mercator zoom from a MapView latitudeDelta. Fractional (unlike
 // utils/geo.deltaToZoom, which rounds) so the hysteresis band below is smooth.
 export const zoomFromDelta = (latitudeDelta: number): number => {

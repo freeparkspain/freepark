@@ -1,12 +1,15 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { InteractionManager } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Region } from 'react-native-maps';
-import { fetchParkingGeometryBatch } from '../services/overpassService';
+import { fetchParkingGeometryBatch, GeometryResult } from '../services/overpassService';
 import { defaultParkingDataProvider } from '../services/parking/parkingDataProvider';
-import { OsmParking } from '../types/parking';
+import { getBundledSnapshot, planSnapshotMerge, snapshotParkingsIn } from '../services/parking/bundledParkings';
+import { BBox, OsmParking } from '../types/parking';
 import { deltaToZoom } from '../utils/geo';
+import { osmElementIdOf } from '../utils/parkingFee';
+import { freeParkApi } from '../services/api/freeparkApi';
 import { normalizeGeometryForParkingTags } from '../utils/parkingGeometry';
+import { zoomFromDelta } from '../constants/parkingLod';
 import { PARKING_STORAGE_KEY, registerParkingCacheReset } from '../services/cache/parkingCache';
 import {
   MAX_MEMORY_PARKINGS,
@@ -39,6 +42,9 @@ const COVERAGE_THRESHOLD = 0.90;  // only skip when almost the whole viewport is
 const COOLDOWN_MS        = 5_000; // back-off window after HTTP 429
 
 const GEOMETRY_DEBOUNCE_MS = 350; // quiet time before batching visible-zone geometry requests
+// At/above this zoom a search asks for zone geometry in the SAME request, so
+// zones appear even when the separate geometry request would fail.
+export const ZONE_GEOMETRY_SEARCH_MIN_ZOOM = 13;
 const GEOMETRY_BATCH_LIMIT = 18;  // smaller `out geom` batches complete within the geo timeout on flaky mirrors
 
 // ─── Persistence ─────────────────────────────────────────────────────────────
@@ -68,6 +74,17 @@ let storageLoaded = false;
 let cacheGeneration = 0;
 
 // ─── Spatial helpers ──────────────────────────────────────────────────────────
+
+/**
+ * Run work once the JS thread is idle (replaces the deprecated
+ * InteractionManager.runAfterInteractions). Falls back to a short timeout.
+ */
+type IdleScheduler = (callback: () => void) => unknown;
+function runWhenIdle(callback: () => void): void {
+  const idle = (globalThis as { requestIdleCallback?: IdleScheduler }).requestIdleCallback;
+  if (typeof idle === 'function') idle(callback);
+  else setTimeout(callback, 50);
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -114,7 +131,22 @@ function mergeIntoCache(
 ): CacheMergeResult {
   let added = 0;
   let changed = 0;
-  for (const parking of items) {
+  // The same physical parking can arrive from the server (uuid id + osmRef)
+  // and from Overpass (OSM id). Keep the server version — it carries the
+  // multi-source status — and never show both.
+  const serverOsmRefs = new Set<string>();
+  for (const cached of allParkings.values()) {
+    if (cached.dataSource === 'backend' && cached.osmRef) serverOsmRefs.add(cached.osmRef);
+  }
+  for (const item of items) {
+    if (item.dataSource === 'backend' && item.osmRef) {
+      serverOsmRefs.add(item.osmRef);
+      if (allParkings.delete(item.osmRef)) parkingUpdatedAt.delete(item.osmRef);
+    }
+  }
+  for (const incoming of items) {
+    if (incoming.dataSource !== 'backend' && serverOsmRefs.has(incoming.id)) continue;
+    const parking: OsmParking = { ...incoming, fetchedAt: incoming.fetchedAt ?? updatedAt };
     const existing = allParkings.get(parking.id);
     if (!existing) added++;
     allParkings.set(parking.id, mergeParking(existing, parking));
@@ -132,7 +164,8 @@ function restoreCacheEntries(entries: ParkingCacheEntry[]): { restored: number; 
     const existing = allParkings.get(entry.parking.id);
     const existingUpdatedAt = parkingUpdatedAt.get(entry.parking.id) ?? 0;
     if (existing && existingUpdatedAt >= entry.updatedAt) continue;
-    allParkings.set(entry.parking.id, mergeParking(existing, entry.parking));
+    // Restored records keep their ORIGINAL fetch time, so stale data ages honestly.
+    allParkings.set(entry.parking.id, mergeParking(existing, { ...entry.parking, fetchedAt: entry.parking.fetchedAt ?? entry.updatedAt }));
     parkingUpdatedAt.set(entry.parking.id, entry.updatedAt);
     restored++;
   }
@@ -167,6 +200,107 @@ function persistCache(): void {
   }, PERSIST_DEBOUNCE_MS);
 }
 
+/** Street parking mapped on a road way is drawn as kerb lines, not an area. */
+function withNormalizedGeometry(parking: OsmParking): OsmParking {
+  if (!parking.polygon && !parking.polyline) return parking;
+  return { ...parking, ...normalizeGeometryForParkingTags(parking.tags, parking.polygon, parking.polyline) };
+}
+
+// Mounted hook instances re-read the cache when another caller fills it.
+const cacheListeners = new Set<() => void>();
+function notifyCacheChanged(): void {
+  cacheListeners.forEach((listener) => listener());
+}
+
+function recordCoverage(bounds: BBox4, geometry: boolean): void {
+  fetchedCoverage.splice(
+    0,
+    fetchedCoverage.length,
+    ...compactCoverage([...fetchedCoverage, { bounds, fetchedAt: Date.now(), ...(geometry ? { geometry: true } : {}) }]),
+  );
+}
+
+interface BundledMerge {
+  changed: number;
+  /** The snapshot fully covers the area (a live failure is then not an error). */
+  covers: boolean;
+  generatedAtMs: number;
+}
+
+/**
+ * Put the bundled OpenStreetMap snapshot's parkings for `bbox` into the cache
+ * — instantly, before (and regardless of) the live request. Older snapshot
+ * data never overwrites newer live data; it only adds what is missing.
+ */
+function mergeBundledArea(bbox: BBox4): BundledMerge | null {
+  const snapshot = getBundledSnapshot();
+  if (!snapshot) return null;
+  const { items, covers } = snapshotParkingsIn(snapshot, bbox);
+  const plan = planSnapshotMerge((id) => allParkings.get(id), items, snapshot.generatedAtMs);
+  for (const item of plan.fillGeometry) {
+    const existing = allParkings.get(item.id);
+    if (!existing) continue;
+    allParkings.set(item.id, {
+      ...existing,
+      ...normalizeGeometryForParkingTags(existing.tags, item.polygon, item.polyline),
+    });
+  }
+  if (plan.add.length > 0) mergeIntoCache(plan.add.map(withNormalizedGeometry));
+  return { changed: plan.add.length + plan.fillGeometry.length, covers, generatedAtMs: snapshot.generatedAtMs };
+}
+
+function snapshotNotice(generatedAtMs: number): string {
+  const date = new Date(generatedAtMs).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `Saved map data from ${date} — live update unavailable.`;
+}
+
+function cachedIn(bbox: BBox4): OsmParking[] {
+  return Array.from(allParkings.values()).filter((p) =>
+    p.position.latitude  >= bbox.south && p.position.latitude  <= bbox.north &&
+    p.position.longitude >= bbox.west  && p.position.longitude <= bbox.east);
+}
+
+/**
+ * Load an area (with zone geometry) straight into the shared map cache and
+ * return its parkings. Used by the trip assistant to warm up the destination:
+ * ONE request feeds both the map zones and the parking suggestions.
+ */
+export async function loadAreaIntoCache(bbox: BBox, signal?: AbortSignal): Promise<OsmParking[]> {
+  const generation = cacheGeneration;
+  const bundled = mergeBundledArea(bbox);
+  if (bundled && bundled.changed > 0) {
+    persistCache();
+    notifyCacheChanged();
+  }
+  let result;
+  try {
+    result = await defaultParkingDataProvider.loadViewport(bbox, signal, { withGeometry: true });
+  } catch (error) {
+    // Live servers unreachable: the shipped snapshot still answers.
+    if (bundled?.covers && !signal?.aborted && generation === cacheGeneration) return cachedIn(bbox);
+    throw error;
+  }
+  if (signal?.aborted || generation !== cacheGeneration) return [];
+  const validated = validateParkingArray(result.items as unknown);
+  const items = validated.items.map(withNormalizedGeometry);
+  const merged = mergeIntoCache(items);
+  const preferredOrigin = !freeParkApi.configured || result.origin === 'backend';
+  if (merged.evicted === 0 && preferredOrigin && !result.truncated) recordCoverage(bbox, true);
+  persistCache();
+  notifyCacheChanged();
+  return items;
+}
+
+/** Snapshot of every cached parking (used by trip recommendations offline). */
+export function getCachedParkings(): OsmParking[] {
+  return Array.from(allParkings.values());
+}
+
+/** One cached parking by id (used by the details screen). */
+export function getCachedParking(id: string): OsmParking | null {
+  return allParkings.get(id) ?? null;
+}
+
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export const useMapParkings = () => {
@@ -181,6 +315,8 @@ export const useMapParkings = () => {
   // go quiet with no new markers and no feedback, indistinguishable from "we
   // searched and there's genuinely nothing here".
   const [fetchError, setFetchError] = useState<string | null>(null);
+  // Non-fatal notice about the data shown (fallback to OSM, truncated results).
+  const [dataNotice, setDataNotice] = useState<string | null>(null);
 
   const abortCtrl     = useRef<AbortController | null>(null);
   const cooldownUntil = useRef<number>(0);
@@ -216,7 +352,7 @@ export const useMapParkings = () => {
         if (restored > 0) {
           // Defer the initial render of persisted markers until after any
           // in-progress gesture so the first map interaction never hiccups.
-          InteractionManager.runAfterInteractions(() => {
+          runWhenIdle(() => {
             if (generation === cacheGeneration) {
               setParkings(Array.from(allParkings.values()));
             }
@@ -243,6 +379,8 @@ export const useMapParkings = () => {
   // session caches and empty the rendered set — leaving the map in a clean,
   // valid state. Navigation state lives elsewhere and is untouched.
   useEffect(() => {
+    const onCacheChanged = () => setParkings(Array.from(allParkings.values()));
+    cacheListeners.add(onCacheChanged);
     const unregister = registerParkingCacheReset(() => {
       if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
       cacheGeneration++;
@@ -259,7 +397,10 @@ export const useMapParkings = () => {
       setZoneGeometryLoading(false);
       setFetchError(null);
     });
-    return unregister;
+    return () => {
+      cacheListeners.delete(onCacheChanged);
+      unregister();
+    };
   }, []);
 
   // ── Region fetch ──────────────────────────────────────────────────────────
@@ -278,7 +419,9 @@ export const useMapParkings = () => {
   // MapScreen.handleSearchParking), and its own `disabled={loading}` already
   // prevents a rapid double-tap from firing a second request, so nothing here
   // still needs debouncing.
-  const loadForRegion = useCallback((region: Region) => {
+  // `wantGeometry: false` ("P markers" display) keeps the request light: no
+  // zone shapes are drawn, so none are downloaded.
+  const loadForRegion = useCallback((region: Region, wantGeometry = true) => {
     // ── 1. Zoom guard ──────────────────────────────────────────────────────
     if (deltaToZoom(region.latitudeDelta) < MIN_ZOOM) {
       console.log(
@@ -291,16 +434,26 @@ export const useMapParkings = () => {
     if (Date.now() < cooldownUntil.current) return;
 
     const newBox = regionToBBox(region);
+    // Shipped OpenStreetMap snapshot first: zones show at once, even offline.
+    const bundled = mergeBundledArea(newBox);
+    if (bundled && bundled.changed > 0) {
+      setParkings(Array.from(allParkings.values()));
+      persistCache();
+    }
+    // Street-level searches fetch zone geometry in the same request; an area
+    // covered earlier WITHOUT geometry does not count as covered for them.
+    const withGeometry = wantGeometry && zoomFromDelta(region.latitudeDelta) >= ZONE_GEOMETRY_SEARCH_MIN_ZOOM;
+    const relevantCoverage = withGeometry ? fetchedCoverage.filter((c) => c.geometry === true) : fetchedCoverage;
 
     // ── 3. Containment check (fast path) ───────────────────────────────────
-    if (isExactlyContainedInAny(newBox, fetchedCoverage)) {
+    if (isExactlyContainedInAny(newBox, relevantCoverage)) {
       console.log('[useMapParkings] viewport fully contained in session cache — skipping');
       return;
     }
 
     // ── 4. Exact-union coverage check ───────────────────────────────────────
     // Small overlaps must not hide most of a newly searched viewport.
-    const fraction = exactCoveredFraction(newBox, fetchedCoverage);
+    const fraction = exactCoveredFraction(newBox, relevantCoverage);
     if (fraction >= COVERAGE_THRESHOLD) {
       console.log(
         `[useMapParkings] ${(fraction * 100).toFixed(0)}% of viewport in session cache — skipping`,
@@ -327,18 +480,19 @@ export const useMapParkings = () => {
       try {
         // Sourced through the ParkingDataProvider seam (Overpass today, a cached
         // backend tomorrow) — see services/parking/parkingDataProvider.ts.
-        const data = await defaultParkingDataProvider.loadViewport(
-          { south, west, north, east }, ctrl.signal,
+        const result = await defaultParkingDataProvider.loadViewport(
+          { south, west, north, east }, ctrl.signal, { withGeometry },
         );
         if (ctrl.signal.aborted || generation !== cacheGeneration) return;
+        setDataNotice(result.notice);
 
-        const validated = validateParkingArray(data as unknown);
+        const validated = validateParkingArray(result.items as unknown);
         if (!validated.validContainer || validated.dropped > 0) {
           throw new Error('Parking provider returned invalid data');
         }
         console.log(`[useMapParkings] received ${validated.items.length} elements from API`);
 
-        const merged = mergeIntoCache(validated.items);
+        const merged = mergeIntoCache(validated.items.map(withNormalizedGeometry));
         console.log(
           `[useMapParkings] +${merged.added} new, ${merged.changed} refreshed` +
           `  |  ${allParkings.size} total in session cache`,
@@ -346,15 +500,11 @@ export const useMapParkings = () => {
 
         // Fresh provider objects replace stale tags/positions while retaining
         // geometry loaded separately for the same OSM id.
-        if (merged.evicted === 0) {
-          fetchedCoverage.splice(
-            0,
-            fetchedCoverage.length,
-            ...compactCoverage([
-              ...fetchedCoverage,
-              { bounds: newBox, fetchedAt: Date.now() },
-            ]),
-          );
+        // A fallback (server down) result must not mark the area as covered:
+        // the next search should try the server again.
+        const preferredOrigin = !freeParkApi.configured || result.origin === 'backend';
+        if (merged.evicted === 0 && preferredOrigin && !result.truncated) {
+          recordCoverage(newBox, withGeometry);
         }
 
         if (merged.changed > 0) {
@@ -366,13 +516,24 @@ export const useMapParkings = () => {
         if (err instanceof Error && err.name === 'AbortError') return;
         if (ctrl.signal.aborted || generation !== cacheGeneration) return;
 
-        if (err instanceof Error && err.message.includes('HTTP 429')) {
+        if (bundled?.covers) {
+          // The snapshot is on the map already: say how old it is, no error.
+          console.warn('[useMapParkings] live update failed; showing bundled snapshot:', err);
+          setDataNotice(snapshotNotice(bundled.generatedAtMs));
+          if (err instanceof Error && err.message.includes('HTTP 429')) cooldownUntil.current = Date.now() + COOLDOWN_MS;
+        } else if (err instanceof Error && err.message.includes('HTTP 429')) {
           cooldownUntil.current = Date.now() + COOLDOWN_MS;
           console.warn('[useMapParkings] 429 rate-limited — pausing 5 s');
           setFetchError('Parking data server is busy — try again in a few seconds.');
+        } else if (err instanceof Error && err.name === 'OverpassUnavailableError') {
+          // No public OSM server answered; cached parkings stay on the map.
+          console.warn('[useMapParkings] OpenStreetMap servers unavailable:', err.message);
+          setFetchError(err.message);
         } else {
           console.warn('[useMapParkings] fetch error:', err);
-          setFetchError('Could not load parking data. Check your connection and try again.');
+          setFetchError(err instanceof Error && err.name === 'ApiError'
+            ? err.message
+            : 'Could not load parking data. Check your connection and try again.');
         }
 
       } finally {
@@ -387,11 +548,18 @@ export const useMapParkings = () => {
   // produce one request, deduped against ids already requested or already
   // carrying geometry, and capped per-batch to keep each query small and fast.
   const loadZoneGeometry = useCallback((ids: string[]) => {
+    // Geometry is fetched by OSM element id; server parkings already carry
+    // their geometry, and nodes are single points with nothing to fetch.
+    const osmIdByParkingId = new Map<string, string>();
     const pending = ids
       .filter(id => {
-        if (id.startsWith('n') || geometryRequested.current.has(id)) return false;
+        if (geometryRequested.current.has(id)) return false;
         const p = allParkings.get(id);
-        return !!p && !p.polygon && !p.polyline;
+        if (!p || p.polygon || p.polyline) return false;
+        const osmId = osmElementIdOf(p);
+        if (!osmId || osmId.startsWith('n')) return false;
+        osmIdByParkingId.set(id, osmId);
+        return true;
       })
       .slice(0, GEOMETRY_BATCH_LIMIT);
 
@@ -408,7 +576,15 @@ export const useMapParkings = () => {
       setZoneGeometryLoading(true);
 
       try {
-        const results = await fetchParkingGeometryBatch(pending, ctrl.signal);
+        const byOsmId = await fetchParkingGeometryBatch(
+          pending.map(id => osmIdByParkingId.get(id) ?? id),
+          ctrl.signal,
+        );
+        const results = new Map<string, GeometryResult>();
+        for (const id of pending) {
+          const geometry = byOsmId.get(osmIdByParkingId.get(id) ?? id);
+          if (geometry) results.set(id, geometry);
+        }
         if (ctrl.signal.aborted || generation !== cacheGeneration) return;
         if (results.size === 0) {
           pending.forEach(id => geometryRequested.current.delete(id));
@@ -453,5 +629,5 @@ export const useMapParkings = () => {
     }, GEOMETRY_DEBOUNCE_MS);
   }, []);
 
-  return { parkings, loading, zoneGeometryLoading, fetchError, loadForRegion, loadZoneGeometry };
+  return { parkings, loading, zoneGeometryLoading, fetchError, dataNotice, loadForRegion, loadZoneGeometry };
 };

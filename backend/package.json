@@ -1,0 +1,37 @@
+{
+  "name": "freepark-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FreePark API: parking data import, PostGIS search and moderation",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/backend/src/index.js",
+    "worker": "node dist/backend/src/jobs/worker.js",
+    "worker:dev": "tsx src/jobs/worker.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "tsx src/cli/migrate.ts",
+    "import": "tsx src/cli/import.ts",
+    "resolve": "tsx src/cli/resolve.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "11.2.0",
+    "fastify": "5.12.5",
+    "pg": "8.23.0",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
+    "@electric-sql/pglite-postgis": "0.2.8",
+    "@types/node": "24.19.0",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "4.1.11"
+  }
+}

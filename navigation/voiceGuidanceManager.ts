@@ -1,6 +1,8 @@
 import * as Speech from 'expo-speech';
 import { VOICE_IMMEDIATE_DISTANCE_M, VOICE_LOOKAHEAD_SECONDS } from '../constants/navigation';
 import { formatDistanceEn } from './format';
+import { AnnouncementThrottle, ThrottleOptions } from './announcementThrottle';
+import { VOICE_EVENT_CONFIG } from '../constants/tripParking';
 
 // ─── VoiceGuidanceManager ─────────────────────────────────────────────────────
 // Speaks staged English prompts for the upcoming maneuver and remembers what it
@@ -21,7 +23,11 @@ type Stage = { role: number; text: string };
 const PREFERRED_LANGS = ['en-US', 'en-GB', 'en'];
 
 export class VoiceGuidanceManager {
+  /** Session mute (the speaker button in the trip bar). */
   private muted = false;
+  /** Persistent user setting: voice guidance on/off (navigation keeps working). */
+  private enabled = true;
+  private readonly throttle = new AnnouncementThrottle();
   private available = true;
   private language = 'en-US';
   private voiceId: string | undefined;
@@ -44,6 +50,15 @@ export class VoiceGuidanceManager {
     return this.muted;
   }
 
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) this.stopSpeaking();
+  }
+
+  private get silent(): boolean {
+    return this.muted || !this.enabled || !this.available;
+  }
+
   /** Call when a brand-new route is applied — forget prior prompts. */
   reset(): void {
     this.spoken.clear();
@@ -53,6 +68,22 @@ export class VoiceGuidanceManager {
   dispose(): void {
     this.stopSpeaking();
     this.spoken.clear();
+    this.throttle.reset();
+  }
+
+  /**
+   * Informational event (parking found, GPS lost…). Queued after the current
+   * utterance, never repeated within the cooldown for the same key.
+   */
+  announceEvent(key: string, text: string, options: Partial<ThrottleOptions> = {}): boolean {
+    if (this.silent) return false;
+    const allowed = this.throttle.allow(key, Date.now(), {
+      cooldownMs: options.cooldownMs ?? VOICE_EVENT_CONFIG.repeatCooldownMs,
+      category: options.category,
+      categoryGapMs: options.categoryGapMs,
+    });
+    if (allowed) this.speak(text);
+    return allowed;
   }
 
   /**
@@ -68,7 +99,7 @@ export class VoiceGuidanceManager {
     distanceM: number,
     speedMps: number | null,
   ): void {
-    if (this.muted || !this.available) return;
+    if (this.silent) return;
 
     const stage = this.pickStage(instruction, distanceM, speedMps);
     if (!stage) return;
@@ -85,7 +116,7 @@ export class VoiceGuidanceManager {
    * is now outdated).
    */
   announceNow(text: string): void {
-    if (this.muted || !this.available) return;
+    if (this.silent) return;
     this.stopSpeaking();
     this.speak(text);
   }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationState } from '../types/navigation';
 import { formatDistanceEn, formatDurationEn } from '../navigation/format';
@@ -11,6 +11,8 @@ interface Props {
   onToggleMute: () => void;
   onRecenter:   () => void;
   onRetry?:     () => void;
+  /** The trip assistant shows its own arrival card (End trip / Next parking). */
+  hideArrived?: boolean;
 }
 
 interface ManeuverIcon {
@@ -47,7 +49,7 @@ function etaText(epochMs: number): string {
 }
 
 export const NavigationPanel: React.FC<Props> = ({
-  state, onStop, onToggleMute, onRecenter, onRetry,
+  state, onStop, onToggleMute, onRecenter, onRetry, hideArrived = false,
 }) => {
   const insets = useSafeAreaInsets();
   if (state.kind === 'idle') return null;
@@ -82,6 +84,11 @@ export const NavigationPanel: React.FC<Props> = ({
             <Text style={styles.errorText}>{state.message}</Text>
           </View>
           <View style={styles.errorActions}>
+            {(state.reason === 'permission' || state.reason === 'location_off') && (
+              <TouchableOpacity style={styles.retryBtn} onPress={() => { void Linking.openSettings(); }}>
+                <Text style={styles.retryText}>Open Settings</Text>
+              </TouchableOpacity>
+            )}
             {state.recoverable && onRetry && (
               <TouchableOpacity style={styles.retryBtn} onPress={onRetry}>
                 <Text style={styles.retryText}>Retry</Text>
@@ -97,6 +104,7 @@ export const NavigationPanel: React.FC<Props> = ({
   }
 
   if (state.kind === 'arrived') {
+    if (hideArrived) return null;
     return (
       <View style={styles.centerWrap} pointerEvents="box-none">
         <View style={styles.statusCard}>
@@ -149,6 +157,19 @@ export const NavigationPanel: React.FC<Props> = ({
           <View style={styles.reroutePill}>
             <ActivityIndicator size="small" color="#fff" />
             <Text style={styles.rerouteText}>Recalculating route…</Text>
+          </View>
+        )}
+        {state.gpsStatus !== 'ok' && (
+          <View
+            style={[styles.gpsPill, state.gpsStatus === 'lost' && styles.gpsPillLost]}
+            accessibilityLiveRegion="polite"
+          >
+            <AppIcon name="warning-outline" size={15} color="#fff" />
+            <Text style={styles.rerouteText}>
+              {state.gpsStatus === 'lost'
+                ? 'GPS signal lost — position may be out of date'
+                : 'Weak GPS signal'}
+            </Text>
           </View>
         )}
       </View>
@@ -247,6 +268,13 @@ const styles = StyleSheet.create({
     borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5,
   },
   rerouteText: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  gpsPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    marginTop: 8, alignSelf: 'flex-start',
+    backgroundColor: 'rgba(217,119,6,0.9)',
+    borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5,
+  },
+  gpsPillLost: { backgroundColor: 'rgba(220,38,38,0.92)' },
 
   bottomBar: {
     position: 'absolute',

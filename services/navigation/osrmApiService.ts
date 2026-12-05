@@ -56,7 +56,9 @@ export class OsrmHttpApiService implements OsrmApiService {
       if (signal?.aborted) {
         throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
       }
-      if (err instanceof Error && err.name === 'AbortError') {
+      // Our timeout controller fired. (Expo's native fetch does not name the
+      // cancellation error "AbortError", so check the controller, not the name.)
+      if (timeoutCtrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
         throw new NavigationError('Route request timed out', true);
       }
       throw new NavigationError('No connection to the routing server', true);

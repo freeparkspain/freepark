@@ -1,0 +1,29 @@
+// ─── One size system for every control on the map screen ─────────────────────
+// Floating controls share one height and one column; buttons inside sheets and
+// cards share another. Components read these instead of picking their own
+// numbers, so the screen keeps its proportions.
+
+/** Side margin of everything floating over the map. */
+export const SCREEN_GUTTER = 16;
+/** Gap between neighbouring floating controls. */
+export const CONTROL_GAP = 10;
+
+/** Height of the top row: search bar, filter pill, "Search this area". */
+export const CONTROL_HEIGHT = 44;
+export const CONTROL_RADIUS = CONTROL_HEIGHT / 2;
+export const CONTROL_FONT_SIZE = 14;
+export const CONTROL_ICON_SIZE = 20;
+
+/** Round icon buttons on the right edge (recenter, voice). */
+export const ROUND_BUTTON_SIZE = 48;
+export const ROUND_BUTTON_ICON_SIZE = 22;
+
+/** Main action buttons in sheets and cards ("Start trip", "Drive to…"). */
+export const ACTION_BUTTON_HEIGHT = 48;
+export const ACTION_BUTTON_RADIUS = 14;
+export const ACTION_BUTTON_FONT_SIZE = 15;
+export const ACTION_BUTTON_ICON_SIZE = 18;
+
+/** Compact buttons inside list cards / chips ("Go", other parkings). */
+export const SMALL_BUTTON_HEIGHT = 36;
+export const SMALL_BUTTON_RADIUS = 12;

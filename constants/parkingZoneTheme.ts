@@ -1,9 +1,10 @@
 // ─── Selected parking zone styling (pure — no react-native imports) ───────────
 // Kept here (not inline in ParkingLayer) so it can be unit-tested without
-// pulling in native map components. The zone is an AREA look — translucent fill
-// + outline. Free = BLUE (matches the blue "P" marker); paid = orange (matches
-// the "€" marker). Zones only render while browsing — never during turn-by-turn
-// navigation (parking is hidden then) — so they never sit next to the route.
+// pulling in native map components. The selected zone is the zone's own
+// fee-status colour (constants/feeTheme), with a stronger fill and a deeper,
+// wider outline — so it reads as "this one" without changing meaning.
+
+import { ParkingTone, TONE_STYLES } from './feeTheme';
 
 export interface ZoneStyle {
   fill:   string;
@@ -11,14 +12,31 @@ export interface ZoneStyle {
   width:  number;
 }
 
-export const SELECTED_ZONE: ZoneStyle = {
-  fill:   'rgba(0,122,255,0.20)',   // translucent blue area
-  stroke: '#0A5FD6',                // deep blue outline (matches the P badge)
-  width:  3,
-};
+export const ZONE_STROKE_WIDTH = 2.5;
+export const SELECTED_ZONE_STROKE_WIDTH = 3.5;
 
-export const SELECTED_ZONE_PAID: ZoneStyle = {
-  fill:   'rgba(249,115,22,0.20)',  // translucent orange area
-  stroke: '#C2410C',                // deep orange outline (matches the € badge)
-  width:  3,
-};
+const NO_FILL = 'rgba(0,0,0,0)';
+
+/** Kerb lines in the "Zones" display. */
+export const STREET_LINE_WIDTH = 5;
+/** "Lines" display: every parking is one coloured stripe of this width
+ *  (kerb line, or the line along a car park) — no areas, no outlines. */
+export const STRIPE_WIDTH = 4;
+/** The selected stripe: deeper colour, wider, on a white casing. */
+export const SELECTED_STRIPE_WIDTH = 7;
+export const SELECTED_STRIPE_CASING_WIDTH = 11;
+
+/** Every (not selected) parking: translucent area + solid outline in its
+ *  colour ("Zones"), or a plain stripe ("Lines"). */
+export function zoneStyle(tone: ParkingTone, shape: 'area' | 'line' = 'area'): ZoneStyle {
+  const style = TONE_STYLES[tone];
+  return shape === 'line'
+    ? { fill: NO_FILL, stroke: style.accent, width: STRIPE_WIDTH }
+    : { fill: style.fill, stroke: style.accent, width: ZONE_STROKE_WIDTH };
+}
+
+/** The selected zone: same colour, stronger fill, deeper and wider outline. */
+export function selectedZoneStyle(tone: ParkingTone): ZoneStyle {
+  const style = TONE_STYLES[tone];
+  return { fill: style.selectedFill, stroke: style.deep, width: SELECTED_ZONE_STROKE_WIDTH };
+}

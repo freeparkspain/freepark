@@ -121,3 +121,16 @@ describe('shouldFocusNavigationSession', () => {
     expect(shouldFocusNavigationSession(true, 2, false, 1, null)).toBe(false);
   });
 });
+
+describe('drivingZoom near the destination', () => {
+  const { drivingZoom: zoomFor, DESTINATION_ZOOM_BOOST } = jest.requireActual('../navigation/services/cameraLogic');
+  it('eases in smoothly over the last few hundred metres', () => {
+    const far = zoomFor(8, 17, null, 2_000);
+    const mid = zoomFor(8, 17, null, 300);
+    const at = zoomFor(8, 17, null, 0);
+    expect(far).toBe(zoomFor(8, 17, null, null));
+    expect(mid).toBeGreaterThan(far);
+    expect(at).toBeGreaterThan(mid);
+    expect(at - far).toBeCloseTo(DESTINATION_ZOOM_BOOST, 5);
+  });
+});

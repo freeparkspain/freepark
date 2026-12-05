@@ -30,6 +30,15 @@
 
 import { LatLng, OsmParking } from '../types/parking';
 import { isRestrictedParking } from '../utils/parking';
+import {
+  computeCenter,
+  isClosedRing,
+  isOverpassEnvelope,
+  osmGeoToCoords as sharedOsmGeoToCoords,
+  parseOsmCoordinate,
+  parseOsmElement,
+  relationOuterRing,
+} from '../shared/osm/elements';
 
 // ─── Mirror pools ─────────────────────────────────────────────────────────────
 //
@@ -54,17 +63,31 @@ import { isRestrictedParking } from '../utils/parking';
 // — an earlier candidate (overpass.osm.ch) responded fine but turned out to
 // be a Switzerland-only regional mirror that silently returns zero results
 // for Spain, which is worse than a mirror that's simply offline.
+// overpass.nchc.org.tw was removed (2026-10-12): its hostname no longer
+// resolves, so it only added a failing request to every race.
 const OVERPASS_MIRRORS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass-api.de/api/interpreter',
   'https://overpass.openstreetmap.ru/api/interpreter',
   'https://lz4.overpass-api.de/api/interpreter',
-  'https://overpass.nchc.org.tw/api/interpreter',
 ];
 
+// Race at most this many mirrors per query (fastest first). Racing every
+// mirror on every tap multiplied the load on shared public servers — which
+// rate-limit or block busy client IPs — for no gain once one mirror answers.
+const MAX_PARALLEL_MIRRORS = 3;
+
+// A mirror whose connection fails outright (DNS failure, connection refused,
+// host unreachable) is skipped for longer than one that was merely slow.
+const UNREACHABLE_BLACKLIST_MS = 3 * 60_000;
+
 // ── Bulk pool (viewport queries) ──────────────────────────────────────────────
-const BULK_PER_MIRROR_MS        = 6_000;
+// Busy public mirrors can need 10–20 s even for a small viewport (measured
+// 2026-10-12: maps.mail.ru answered a tiny Málaga query in 11–20 s while the
+// others were unreachable). The race still returns on the FIRST answer, so a
+// long cut-off only matters when every raced mirror is slow.
+const BULK_PER_MIRROR_MS        = 25_000;
 const BULK_BLACKLIST_MS         = 5 * 60_000;
 // Cooldown after every mirror fails at once — stops a user mashing "Search
 // this area" from re-racing 6 already-just-failed servers on every tap.
@@ -78,8 +101,8 @@ let   bulkAllFailedUntil         = 0;
 // `out geom` for a batch of parking ways returns full polygon rings and is much
 // heavier than the `out center` bulk query — it legitimately needs longer than
 // the old 5 s (which timed out even on the mirror that answers bulk in <1 s).
-const GEO_PER_MIRROR_MS   = 12_000;
-const GEO_BLACKLIST_MS    = 10_000; // re-admit mirrors quickly — brief instability shouldn't lock for long
+const GEO_PER_MIRROR_MS   = 25_000;
+const GEO_BLACKLIST_MS    = 30_000; // re-admit mirrors fairly quickly — brief instability shouldn't lock for long
 // Geometry is a best-effort enhancement (zone outlines); when the whole geo
 // network is unreachable, back off for a while instead of retrying every search.
 const GEO_ALL_FAIL_COOLDOWN_MS = 45_000;
@@ -129,10 +152,25 @@ const GEO_POOL: Pool = {
   setAllFailedUntil: (until) => { geoAllFailedUntil = until; },
 };
 
-// ── Parallel fetch — races every healthy mirror simultaneously ───────────────
+/** Raised when no mirror could answer — carries a user-facing message. */
+export class OverpassUnavailableError extends Error {
+  constructor(message: string, readonly retryInMs: number) {
+    super(message);
+    this.name = 'OverpassUnavailableError';
+  }
+}
+
+// ── Parallel fetch — races the healthiest mirrors simultaneously ─────────────
 // Only the fastest SUCCESSFUL response matters; a dead/slow mirror's own
-// timeout never adds to the total wait. Worst case (every mirror down) is one
-// perMirrorMs timeout, not N of them stacked sequentially.
+// timeout never adds to the total wait. Worst case (every raced mirror down)
+// is one perMirrorMs timeout, not N of them stacked sequentially.
+//
+// Cancellation: Expo's native fetch (SDK 57) rejects a cancelled request with
+// `FetchRequestCanceledException`, NOT an error named "AbortError". Whether a
+// rejection is a cancellation is therefore decided by OUR controller's state
+// (`ctrl.signal.aborted`), never by the error's name — otherwise every race
+// loser was blacklisted as "failed" and after a few searches every mirror was
+// blacklisted at once.
 async function fetchParallel(
   query:       string,
   pool:        Pool,
@@ -142,22 +180,28 @@ async function fetchParallel(
   const now = Date.now();
 
   if (now < pool.allFailedUntil) {
-    throw new Error(
-      `All Overpass mirrors on cooldown — retry in ${Math.ceil((pool.allFailedUntil - now) / 1000)} s`,
+    const retryInMs = pool.allFailedUntil - now;
+    throw new OverpassUnavailableError(
+      `OpenStreetMap servers are busy — try again in ${Math.ceil(retryInMs / 1000)} s.`,
+      retryInMs,
     );
   }
 
   let candidates = OVERPASS_MIRRORS.filter(url => (pool.failed.get(url) ?? 0) <= now);
   if (candidates.length === 0) {
-    console.warn(`[overpassService] all ${poolLabel} mirrors blacklisted — resetting`);
-    pool.failed.clear();
-    candidates = [...OVERPASS_MIRRORS];
+    // Everything is blacklisted: retry only the mirrors that become available
+    // soonest instead of hammering every (possibly unreachable) host again.
+    console.warn(`[overpassService] all ${poolLabel} mirrors blacklisted — retrying the soonest-available`);
+    candidates = [...OVERPASS_MIRRORS]
+      .sort((a, b) => (pool.failed.get(a) ?? 0) - (pool.failed.get(b) ?? 0))
+      .slice(0, MAX_PARALLEL_MIRRORS);
   }
 
   const fastest = pool.fastest;
   if (fastest && candidates.includes(fastest) && candidates[0] !== fastest) {
     candidates = [fastest, ...candidates.filter(u => u !== fastest)];
   }
+  candidates = candidates.slice(0, MAX_PARALLEL_MIRRORS);
 
   // One AbortController per mirror so the winner can cancel the rest.
   const ctrls = candidates.map(() => new AbortController());
@@ -177,10 +221,12 @@ async function fetchParallel(
       console.warn(`[overpassService] ${host} → timeout — blacklisted`);
       ctrl.abort();
     }, pool.perMirrorMs);
+    let responded = false;
 
     return fetch(`${url}?data=${encodeURIComponent(query)}`, { signal: ctrl.signal })
       .then(async res => {
         clearTimeout(timer);
+        responded = true;
         if (!res.ok) {
           if (res.status === 504 || res.status === 429 || res.status === 503) {
             pool.addFailed(url, now + pool.blacklistMs);
@@ -197,15 +243,24 @@ async function fetchParallel(
       })
       .catch(err => {
         clearTimeout(timer);
-        // An AbortError here means either this mirror's own timeout already
-        // handled it above, OR it was cancelled because a sibling won the
-        // race / the caller superseded the request — neither is a genuine
-        // failure of THIS mirror, so don't blacklist or report it twice.
-        if (!(err instanceof Error && err.name === 'AbortError')) {
-          pool.addFailed(url, now + pool.blacklistMs);
-          errors.push(`${host}:err`);
-          console.warn(`[overpassService] ${host} →`, err);
+        // Our own controller was aborted: this mirror's timeout already
+        // handled it above, OR a sibling won the race / the caller superseded
+        // the request. Neither is a failure of THIS mirror — no blacklist, no
+        // log (see the cancellation note above fetchParallel).
+        if (ctrl.signal.aborted) throw err;
+        if (responded) {
+          // HTTP error or bad body — already classified above.
+          if (!(err instanceof Error && err.message.startsWith('Overpass HTTP'))) {
+            pool.addFailed(url, now + pool.blacklistMs);
+            errors.push(`${host}:bad-response`);
+          }
+          throw err;
         }
+        // The request never got a response: DNS failure, refused or dropped
+        // connection. Skip this host for longer.
+        pool.addFailed(url, now + Math.max(pool.blacklistMs, UNREACHABLE_BLACKLIST_MS));
+        errors.push(`${host}:unreachable`);
+        console.warn(`[overpassService] ${host} → unreachable (${err instanceof Error ? err.message : String(err)})`);
         throw err;
       });
   });
@@ -218,8 +273,12 @@ async function fetchParallel(
   } catch {
     userSignal?.removeEventListener('abort', cancelAll);
     if (userSignal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-    pool.setAllFailedUntil(now + pool.allFailCooldownMs);
-    throw new Error(`All Overpass mirrors failed [${errors.join(' | ')}]`);
+    pool.setAllFailedUntil(Date.now() + pool.allFailCooldownMs);
+    console.warn(`[overpassService] no ${poolLabel} mirror answered [${errors.join(' | ')}]`);
+    throw new OverpassUnavailableError(
+      'OpenStreetMap servers are not responding right now. Saved parkings are still shown — try again in a minute.',
+      pool.allFailCooldownMs,
+    );
   }
 }
 
@@ -227,13 +286,18 @@ async function fetchParallel(
 
 export function buildOverpassQuery(
   south: number, west: number, north: number, east: number,
+  withGeometry = false,
 ): string {
   const bbox = `${south},${west},${north},${east}`;
-  // Lightweight bulk fetch — `out center` returns positions + tags only, so
-  // the viewport query stays fast and small even over wide areas. Full ring
-  // geometry for the handful of zones actually visible at close zoom is
-  // fetched separately and on demand — see fetchParkingGeometryBatch below.
-  return `[out:json][timeout:10][maxsize:2000000];
+  // Wide views: lightweight `out center` (positions + tags only) keeps the
+  // query fast even over a whole district; geometry for zones visible at
+  // close zoom is then fetched on demand (fetchParkingGeometryBatch).
+  // Street-level views (`withGeometry`): `out geom` returns the zone shapes in
+  // the SAME request — measured 2026-10-12 on a zoom-15 Málaga view: 121
+  // elements / ~105 KB. One request that succeeds beats a second geometry
+  // request that a slow public mirror often never answers.
+  // Server timeout 25 s: busy mirrors needed 11–20 s even for small views.
+  return `[out:json][timeout:25][maxsize:${withGeometry ? 16_000_000 : 2_000_000}];
 (
   node["amenity"="parking"](${bbox});
   way["amenity"="parking"](${bbox});
@@ -246,7 +310,7 @@ export function buildOverpassQuery(
   way["highway"]["parking:right"~"^(yes|lane|street_side|on_kerb|half_on_kerb|shoulder)$"](${bbox});
   way["highway"]["parking:both"~"^(yes|lane|street_side|on_kerb|half_on_kerb|shoulder)$"](${bbox});
 );
-out center;`;
+${withGeometry ? 'out geom qt;' : 'out center;'}`;
 }
 
 // ─── HTTP запрос ──────────────────────────────────────────────────────────────
@@ -254,211 +318,39 @@ out center;`;
 export async function fetchParkingData(
   south: number, west: number, north: number, east: number,
   signal?: AbortSignal,
+  withGeometry = false,
 ): Promise<OsmParking[]> {
-  const query = buildOverpassQuery(south, west, north, east);
+  const query = buildOverpassQuery(south, west, north, east, withGeometry);
   const json  = await fetchParallel(query, BULK_POOL, 'bulk', signal);
   return parseOverpassData(json);
 }
 
 // ─── Парсинг ответа Overpass ──────────────────────────────────────────────────
+// Element parsing lives in shared/osm/elements.ts so the API importer parses
+// Overpass exactly like the app. The app additionally drops parkings an
+// ordinary driver cannot use (private/customers/permit/residents).
 
-export function isOverpassEnvelope(json: unknown): json is { elements: unknown[] } {
-  return typeof json === 'object' && json !== null
-    && Array.isArray((json as { elements?: unknown }).elements);
-}
+export { isOverpassEnvelope, computeCenter };
 
 export function parseOverpassData(json: unknown): OsmParking[] {
   if (!isOverpassEnvelope(json)) return [];
   const byId = new Map<string, OsmParking>();
-  json.elements
-    .map(parseElement)
-    .filter((p): p is OsmParking => p !== null)
-    .forEach((parking) => byId.set(parking.id, parking));
+  for (const element of json.elements) {
+    const parsed = parseOsmElement(element);
+    if (!parsed || isRestrictedParking(parsed.tags)) continue;
+    byId.set(parsed.osmId, {
+      id:       parsed.osmId,
+      position: parsed.position,
+      polygon:  parsed.polygon,
+      polyline: parsed.polyline,
+      tags:     parsed.tags,
+    });
+  }
   return Array.from(byId.values());
 }
 
-function parseTags(value: unknown): Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-  );
-}
-
-const STREET_PARKING_VALUES = new Set([
-  'yes', 'lane', 'street_side', 'on_kerb', 'half_on_kerb', 'shoulder',
-]);
-
-function normaliseStreetParkingTags(raw: Record<string, string>): Record<string, string> {
-  if (!raw.highway) return raw;
-  const sides = (['both', 'left', 'right'] as const)
-    .filter((side) => STREET_PARKING_VALUES.has(raw[`parking:${side}`]));
-  if (sides.length === 0) return raw;
-
-  const tags: Record<string, string> = {
-    ...raw,
-    __parking_sides: sides.join(','),
-    __parking_geometry: 'street',
-  };
-  const values = sides.map((side) => raw[`parking:${side}`]).filter(Boolean);
-  if (values.length > 0) tags.parking = values.every((value) => value === values[0])
-    ? values[0]
-    : 'street';
-
-  for (const field of ['fee', 'access', 'maxstay'] as const) {
-    const sideValues = sides.map((side) => raw[`parking:${side}:${field}`]).filter(Boolean);
-    if (sideValues.length === sides.length && sideValues.every((value) => value === sideValues[0])) {
-      tags[field] = sideValues[0];
-    }
-  }
-  return tags;
-}
-
-function parseElement(el: unknown): OsmParking | null {
-  if (typeof el !== 'object' || el === null || Array.isArray(el)) return null;
-  const element = el as Record<string, any>;
-  const rawId = element.id;
-  if (!((typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0)
-      || (typeof rawId === 'string' && /^\d+$/.test(rawId) && rawId !== '0'))) return null;
-  const tags = normaliseStreetParkingTags(parseTags(element.tags));
-  if (isRestrictedParking(tags)) return null;
-
-  // ── node: только точка, геометрии нет ─────────────────────────────────────
-  if (element.type === 'node') {
-    const position = parseOsmCoordinate({ lat: element.lat, lon: element.lon });
-    if (!position) return null;
-    return {
-      id:       `n${rawId}`,
-      position,
-      polygon:  null,
-      polyline: null,
-      tags,
-    };
-  }
-
-  // ── way: контур через el.geometry ─────────────────────────────────────────
-  if (element.type === 'way') {
-    const coords = osmGeoToCoords(element.geometry ?? []);
-
-    // el.center — предвычисленный центр, быстрее чем считать самому
-    const position = element.center
-      ? parseOsmCoordinate(element.center)
-      : computeCenter(coords);
-    if (!position || !isAccessCoordinate(position) || (coords.length === 0 && !element.center)) return null;
-
-    // Замкнутый way (первая точка == последняя) → parking area → Polygon
-    // Незамкнутый → parking lane / street_side → Polyline
-    const closed = isClosed(coords);
-    return {
-      id:       `w${rawId}`,
-      position,
-      polygon:  closed && coords.length >= 3 ? coords : null,
-      polyline: !closed && coords.length >= 2 ? coords : null,
-      tags,
-    };
-  }
-
-  // ── relation: берём outer-контур мультиполигона ───────────────────────────
-  if (element.type === 'relation') {
-    const coords = relationOuterRing(element.members);
-    const position = element.center
-      ? parseOsmCoordinate(element.center)
-      : computeCenter(coords);
-    if (!position || !isAccessCoordinate(position) || (coords.length === 0 && !element.center)) return null;
-    return {
-      id:       `r${rawId}`,
-      position,
-      polygon:  coords.length >= 4 ? coords : null,
-      polyline: null,
-      tags,
-    };
-  }
-
-  return null;
-}
-
-// ─── Вспомогательные ─────────────────────────────────────────────────────────
-
-function osmGeoToCoords(geo: unknown): LatLng[] {
-  if (!Array.isArray(geo)) return [];
-  return geo.map(parseOsmCoordinate).filter((point): point is LatLng => point !== null);
-}
-
-/** Замкнутый контур: первая и последняя точки совпадают (с допуском). */
-function isClosed(coords: LatLng[]): boolean {
-  if (coords.length < 2) return false;
-  const a = coords[0], z = coords[coords.length - 1];
-  return Math.abs(a.latitude - z.latitude) < 1e-7 &&
-         Math.abs(a.longitude - z.longitude) < 1e-7;
-}
-
-export function computeCenter(coords: LatLng[]): LatLng {
-  if (!coords.length) return { latitude: 0, longitude: 0 };
-  const n = coords.length;
-  return coords.reduce(
-    (acc, c) => ({
-      latitude:  acc.latitude  + c.latitude  / n,
-      longitude: acc.longitude + c.longitude / n,
-    }),
-    { latitude: 0, longitude: 0 },
-  );
-}
-
-function sameCoordinate(a: LatLng, b: LatLng): boolean {
-  return Math.abs(a.latitude - b.latitude) < 1e-7 &&
-         Math.abs(a.longitude - b.longitude) < 1e-7;
-}
-
-function approximateRingArea(coords: LatLng[]): number {
-  let twiceArea = 0;
-  for (let index = 0; index < coords.length - 1; index += 1) {
-    twiceArea += coords[index].longitude * coords[index + 1].latitude -
-      coords[index + 1].longitude * coords[index].latitude;
-  }
-  return Math.abs(twiceArea) / 2;
-}
-
-/** Stitch split OSM relation members and return the largest valid outer ring. */
-function relationOuterRing(members: unknown): LatLng[] {
-  if (!Array.isArray(members)) return [];
-  const fragments = members
-    .filter(member => member && typeof member === 'object' &&
-      (member as any).type === 'way' && (member as any).role === 'outer')
-    .map(member => osmGeoToCoords((member as any).geometry ?? []))
-    .filter(fragment => fragment.length >= 2);
-  const rings: LatLng[][] = [];
-
-  while (fragments.length > 0) {
-    let chain = fragments.shift()!;
-    let joined = true;
-    while (!isClosed(chain) && joined) {
-      joined = false;
-      const start = chain[0];
-      const end = chain[chain.length - 1];
-      for (let index = 0; index < fragments.length; index += 1) {
-        const fragment = fragments[index];
-        const fragmentStart = fragment[0];
-        const fragmentEnd = fragment[fragment.length - 1];
-        if (sameCoordinate(end, fragmentStart)) {
-          chain = [...chain, ...fragment.slice(1)];
-        } else if (sameCoordinate(end, fragmentEnd)) {
-          chain = [...chain, ...fragment.slice().reverse().slice(1)];
-        } else if (sameCoordinate(start, fragmentEnd)) {
-          chain = [...fragment.slice(0, -1), ...chain];
-        } else if (sameCoordinate(start, fragmentStart)) {
-          chain = [...fragment.slice().reverse().slice(0, -1), ...chain];
-        } else {
-          continue;
-        }
-        fragments.splice(index, 1);
-        joined = true;
-        break;
-      }
-    }
-    if (chain.length >= 4 && isClosed(chain)) rings.push(chain);
-  }
-
-  return rings.sort((a, b) => approximateRingArea(b) - approximateRingArea(a))[0] ?? [];
-}
+const osmGeoToCoords = sharedOsmGeoToCoords;
+const isClosed = isClosedRing;
 
 // ─── Selected parking access context ─────────────────────────────────────────
 // This deliberately stays out of the viewport query. Access roads can contain
@@ -489,13 +381,6 @@ function isAccessCoordinate(value: unknown): value is LatLng {
     && Number.isFinite(point.longitude)
     && point.longitude >= -180
     && point.longitude <= 180;
-}
-
-function parseOsmCoordinate(value: unknown): LatLng | null {
-  if (!value || typeof value !== 'object') return null;
-  const point = value as { lat?: unknown; lon?: unknown };
-  const coordinate = { latitude: point.lat, longitude: point.lon };
-  return isAccessCoordinate(coordinate) ? coordinate : null;
 }
 
 function accessCoordinateKey(point: LatLng): string {

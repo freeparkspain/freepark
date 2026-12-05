@@ -1,21 +1,21 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { Marker, Polygon, Polyline } from 'react-native-maps';
 import { OsmParking, LatLng, BBox } from '../types/parking';
 import { useClustering, ClusterItem } from '../hooks/useClustering';
-import { isPaidParking } from '../utils/parking';
+import { parkingTone } from '../utils/parkingFee';
+import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
 import {
-  PARKING_LOD_PRESENTATION,
   ParkingLod,
   ZONE_SIMPLIFY_TOLERANCE_M,
+  parkingLayerPresentation,
 } from '../constants/parkingLod';
-import { parkingRenderGeometry, simplifyRenderGeometry } from '../utils/parkingGeometry';
+import { MapDisplay } from '../constants/mapDisplay';
+import { asLineGeometry, parkingRenderGeometry, simplifyRenderGeometry } from '../utils/parkingGeometry';
+import { ParkingMarker, PARKING_ACCENT_DEEP } from './ParkingMarker';
 import {
-  ParkingMarker,
-  PARKING_ACCENT, PARKING_ACCENT_DEEP,
-  PAID_ACCENT, PAID_ACCENT_DEEP,
-} from './ParkingMarker';
-import { SELECTED_ZONE, SELECTED_ZONE_PAID } from '../constants/parkingZoneTheme';
+  SELECTED_STRIPE_CASING_WIDTH, SELECTED_STRIPE_WIDTH, STREET_LINE_WIDTH, selectedZoneStyle, zoneStyle,
+} from '../constants/parkingZoneTheme';
 
 // ─── Geometry styles ──────────────────────────────────────────────────────────
 // Parking-zone boundaries are drawn as CONTINUOUS SOLID lines (no dashes) so a
@@ -24,16 +24,12 @@ import { SELECTED_ZONE, SELECTED_ZONE_PAID } from '../constants/parkingZoneTheme
 // one accent family (blue = free, orange = paid) so the whole layer reads as a
 // single visual language rather than a patchwork of one-off colours.
 //
-// Non-selected zone outline: solid stroke, no fill, so many on-screen zones stay
-// legible without muddying the map. Free = blue, paid = orange (matches marker).
-const ZONE_OUTLINE      = { stroke: PARKING_ACCENT, width: 3 };
-const ZONE_OUTLINE_PAID = { stroke: PAID_ACCENT,    width: 3 };
-// Selected zone styles live in the pure, unit-testable ../constants/
-// parkingZoneTheme module — imported above (stronger fill, still a solid stroke).
-// Genuine OSM polylines (street_side / lane parking) for the SELECTED zone. Blue
-// (free) / orange (paid) to match the markers.
-const LINE      = { color: PARKING_ACCENT, width: 6 };
-const LINE_PAID = { color: PAID_ACCENT,    width: 6 };
+// Every zone is drawn as an AREA: a translucent fill in its fee-status colour
+// plus a solid outline, so parking zones read as zones at a glance (an outline
+// alone vanished against the basemap). Colours: constants/feeTheme, styles:
+// constants/parkingZoneTheme (pure, unit-tested).
+// Kerb lines of the SELECTED street parking.
+const SELECTED_LINE_WIDTH = 7;
 
 // A visible street segment is too narrow to hit accurately with a thumb. This
 // almost-transparent underlay creates a forgiving touch target without adding
@@ -52,7 +48,9 @@ interface GeometryLayerProps {
   polygon:           LatLng[] | null;
   polyline:          LatLng[] | null;
   visible:           boolean;
-  paid:              boolean;
+  tone:              ParkingTone;
+  /** "line": the selected parking is a thick stripe, never an area. */
+  shape:             'area' | 'line';
 }
 
 const hasPolygonGeometry = (geometry: LatLng[] | null): geometry is LatLng[] =>
@@ -66,14 +64,28 @@ const SelectedGeometryLayer = memo(({
   polygon,
   polyline,
   visible,
-  paid,
+  tone,
+  shape,
 }: GeometryLayerProps) => {
-  const zone = paid ? SELECTED_ZONE_PAID : SELECTED_ZONE;
-  const line = paid ? LINE_PAID : LINE;
-  const renderGeometry = parkingRenderGeometry(parking.tags, polygon, polyline);
+  const zone = selectedZoneStyle(tone);
+  const asStripe = shape === 'line';
+  const line = { color: TONE_STYLES[tone].deep, width: asStripe ? SELECTED_STRIPE_WIDTH : SELECTED_LINE_WIDTH };
+  const baseGeometry = parkingRenderGeometry(parking.tags, polygon, polyline);
+  const renderGeometry = asStripe ? asLineGeometry(baseGeometry) : baseGeometry;
   const hasPolygon = hasPolygonGeometry(renderGeometry.polygon);
   return (
     <>
+      {visible && asStripe && renderGeometry.lines.map(renderLine => (
+        <Polyline
+          key={`casing-selected-${parking.id}-${renderLine.side}`}
+          coordinates={renderLine.coordinates}
+          strokeColor="#FFFFFF"
+          strokeWidth={SELECTED_STRIPE_CASING_WIDTH}
+          lineCap="round"
+          lineJoin="round"
+          zIndex={2}
+        />
+      ))}
       {visible && hasPolygon && (
         <Polygon
           key={`zone-selected-${parking.id}`}
@@ -153,18 +165,23 @@ ClusterMarker.displayName = 'ClusterMarker';
 // aiming for the tiny badge at its centre. The SELECTED zone is drawn separately
 // (SelectedGeometryLayer) and is excluded from this loop via zoneParkings.
 
-const ZoneOutline = memo(({ parking, simplified, onPress }: {
+const ZoneOutline = memo(({ parking, simplified, shape, onPress }: {
   parking:    OsmParking;
   simplified: boolean;
+  /** "area": filled zone / thick kerb line; "line": outline / thin line. */
+  shape:      'area' | 'line';
   onPress:    (parking: OsmParking) => void;
 }) => {
-  const paid  = isPaidParking(parking.tags);
-  const style = paid ? ZONE_OUTLINE_PAID : ZONE_OUTLINE;
+  const style = zoneStyle(parkingTone(parking), shape);
+  const streetWidth = shape === 'line' ? style.width : STREET_LINE_WIDTH;
   // Build render geometry (polygon ring / left-right street offsets) from the
   // FULL-resolution OSM geometry first, THEN simplify the result — never the
   // other way around. See simplifyRenderGeometry for why simplifying the
   // centerline before offsetting broke zone shapes at medium zoom.
-  const fullGeometry = parkingRenderGeometry(parking.tags, parking.polygon, parking.polyline);
+  // "Lines": a car park area becomes the line along its length (computed
+  // from the full ring), so only stripes are drawn — never outlines.
+  const baseGeometry = parkingRenderGeometry(parking.tags, parking.polygon, parking.polyline);
+  const fullGeometry = shape === 'line' ? asLineGeometry(baseGeometry) : baseGeometry;
   const renderGeometry = simplified
     ? simplifyRenderGeometry(fullGeometry, ZONE_SIMPLIFY_TOLERANCE_M)
     : fullGeometry;
@@ -175,7 +192,7 @@ const ZoneOutline = memo(({ parking, simplified, onPress }: {
         coordinates={renderGeometry.polygon}
         strokeColor={style.stroke}
         strokeWidth={style.width}
-        fillColor="rgba(0,0,0,0)"
+        fillColor={style.fill}
         lineJoin="round"
         lineCap="round"
         tappable
@@ -202,7 +219,7 @@ const ZoneOutline = memo(({ parking, simplified, onPress }: {
             <Polyline
               coordinates={renderLine.coordinates}
               strokeColor={style.stroke}
-              strokeWidth={style.width}
+              strokeWidth={streetWidth}
               lineCap="round"
               lineJoin="round"
               tappable
@@ -214,7 +231,8 @@ const ZoneOutline = memo(({ parking, simplified, onPress }: {
       </>
     );
   }
-  return null;
+  // Too small to draw as a shape (or a line): still visible and tappable.
+  return <ParkingDot parking={parking} onPress={onPress} />;
 }, (prev, next) =>
   // Visual output depends only on identity, geometry reference and the
   // simplified flag — NOT onPress (excluded so a new handler ref never forces an
@@ -225,33 +243,56 @@ const ZoneOutline = memo(({ parking, simplified, onPress }: {
   prev.parking.tags.__parking_geometry === next.parking.tags.__parking_geometry &&
   prev.parking.tags.__parking_sides === next.parking.tags.__parking_sides &&
   prev.parking.tags.parking === next.parking.tags.parking &&
-  isPaidParking(prev.parking.tags) === isPaidParking(next.parking.tags) &&
-  prev.simplified       === next.simplified);
+  parkingTone(prev.parking) === parkingTone(next.parking) &&
+  prev.simplified       === next.simplified &&
+  prev.shape            === next.shape);
 ZoneOutline.displayName = 'ZoneOutline';
 
-// Point-only OSM objects still need to remain discoverable while their geometry
-// is loading (or when none exists). A restrained dot avoids bringing the noisy
-// "P" badges back into zone mode.
-const GeometryFallbackMarker = memo(({ parking, selected, onPress }: {
-  parking: OsmParking;
-  selected: boolean;
-  onPress: (parking: OsmParking) => void;
-}) => (
-  <Marker
-    coordinate={parking.position}
-    tracksViewChanges={false}
-    anchor={{ x: 0.5, y: 0.5 }}
-    zIndex={selected ? 5 : 1}
-    onPress={() => onPress(parking)}
-  >
-    <View style={[styles.fallbackHitArea, selected && styles.fallbackHitAreaSelected]}>
-      <View style={[styles.fallbackDot, selected && styles.fallbackDotSelected]} />
-    </View>
-  </Marker>
-), (prev, next) =>
+// Zone mode: a parking with no drawable shape (a point in OSM, or a shape that
+// has not loaded yet) is a small dot in its status colour — visibly a point,
+// secondary to the zones, never a "P" badge. The transparent wrap gives it a
+// thumb-sized touch target.
+const ParkingDot = memo(({ parking, selected = false, onPress }: {
+  parking:   OsmParking;
+  selected?: boolean;
+  onPress:   (parking: OsmParking) => void;
+}) => {
+  const tone = parkingTone(parking);
+  // tracksViewChanges warm-up (see ParkingMarker).
+  const [tracksViews, setTracksViews] = useState(true);
+  useEffect(() => {
+    setTracksViews(true);
+    const timer = setTimeout(() => setTracksViews(false), 150);
+    return () => clearTimeout(timer);
+  }, [parking.id, tone, selected]);
+  return (
+    <Marker
+      coordinate={parking.position}
+      tracksViewChanges={tracksViews}
+      anchor={{ x: 0.5, y: 0.5 }}
+      centerOffset={{ x: 0, y: 0 }}
+      zIndex={selected ? 10 : 1}
+      onPress={() => onPress(parking)}
+    >
+      <View style={styles.dotWrap} collapsable={false}>
+        {selected && <View style={[styles.dotHalo, { backgroundColor: TONE_STYLES[tone].fill }]} />}
+        <View
+          style={[
+            styles.dot,
+            selected && styles.dotSelected,
+            { backgroundColor: selected ? TONE_STYLES[tone].deep : TONE_STYLES[tone].accent },
+          ]}
+        />
+      </View>
+    </Marker>
+  );
+}, (prev, next) =>
   prev.parking.id === next.parking.id &&
-  prev.selected === next.selected);
-GeometryFallbackMarker.displayName = 'GeometryFallbackMarker';
+  prev.selected === next.selected &&
+  prev.parking.position.latitude === next.parking.position.latitude &&
+  prev.parking.position.longitude === next.parking.position.longitude &&
+  parkingTone(prev.parking) === parkingTone(next.parking));
+ParkingDot.displayName = 'ParkingDot';
 
 // ─── ParkingLayer ─────────────────────────────────────────────────────────────
 
@@ -260,17 +301,16 @@ GeometryFallbackMarker.displayName = 'GeometryFallbackMarker';
 // guards against a pathological viewport trying to mount thousands at once.
 const MAX_INDIVIDUAL_MARKERS = 150;
 // Independent cap for zone outlines (only zones that actually carry geometry are
-// ever drawn, so this rarely bites — it just bounds the worst case).
-const MAX_ZONE_OUTLINES = 120;
+// ever drawn). The zones nearest the centre of the view are kept.
+const MAX_ZONE_OUTLINES = 300;
 // How far beyond the strict viewport zone outlines stay mounted (fraction of
 // the viewport span) — see the comment above zoneParkings. Half of
 // useClustering's own VIEWPORT_PAD_RATIO (0.3): zone geometry is heavier to
 // render than a marker icon, so the buffer is kept tighter while still
 // bounded by MAX_ZONE_OUTLINES regardless.
 const ZONE_VIEWPORT_PAD_RATIO = 0.15;
-// Point-only objects are secondary in zone mode. This cap ensures that an area
-// with sparse geometry cannot become another field of markers.
-const MAX_FALLBACK_DOTS = 40;
+// Point-only objects are secondary in zone mode; bounded like the zones.
+const MAX_FALLBACK_DOTS = 150;
 
 interface Props {
   parkings:          OsmParking[];
@@ -291,6 +331,8 @@ interface Props {
    * Marker and zone modes are mutually exclusive to keep the map readable.
    */
   lod: ParkingLod;
+  /** The user's choice: zones or "P" markers (constants/mapDisplay). */
+  display: MapDisplay;
 }
 
 export const ParkingLayer = memo(({
@@ -303,10 +345,11 @@ export const ParkingLayer = memo(({
   selectedPolygon,
   selectedPolyline,
   lod,
+  display,
 }: Props) => {
 
   const selectedParkingId = selectedParking?.id ?? null;
-  const presentation = PARKING_LOD_PRESENTATION[lod];
+  const presentation = parkingLayerPresentation(display, lod);
 
   // Clustering is fed the FULL, stable `parkings` array — NOT a copy with the
   // selected parking filtered out. That filtered array used to be the input
@@ -345,13 +388,19 @@ export const ParkingLayer = memo(({
   const zoneParkings = useMemo(() => {
     const latPad = (viewportBounds.north - viewportBounds.south) * ZONE_VIEWPORT_PAD_RATIO;
     const lonPad = (viewportBounds.east  - viewportBounds.west)  * ZONE_VIEWPORT_PAD_RATIO;
-    return parkings.filter(p =>
+    const inView = parkings.filter(p =>
       p.id !== selectedParkingId &&
       p.position.latitude  >= viewportBounds.south - latPad &&
       p.position.latitude  <= viewportBounds.north + latPad &&
       p.position.longitude >= viewportBounds.west  - lonPad &&
       p.position.longitude <= viewportBounds.east  + lonPad,
     );
+    if (inView.length <= MAX_ZONE_OUTLINES) return inView;
+    // Over the cap: draw the parkings nearest the centre of the view first.
+    const cLat = (viewportBounds.north + viewportBounds.south) / 2;
+    const cLon = (viewportBounds.east + viewportBounds.west) / 2;
+    const d = (p: OsmParking) => (p.position.latitude - cLat) ** 2 + (p.position.longitude - cLon) ** 2;
+    return inView.sort((a, b) => d(a) - d(b));
   }, [parkings, selectedParkingId, viewportBounds]);
 
   // Supercluster deliberately ignores tag/geometry-only changes. Resolve each
@@ -362,10 +411,13 @@ export const ParkingLayer = memo(({
     [parkings],
   );
 
-  const selectedPaid = selectedParking ? isPaidParking(selectedParking.tags) : false;
-  const selectedRenderGeometry = selectedParking
+  const selectedTone: ParkingTone = selectedParking ? parkingTone(selectedParking) : 'unknown';
+  const selectedBaseGeometry = selectedParking
     ? parkingRenderGeometry(selectedParking.tags, selectedPolygon, selectedPolyline)
     : null;
+  const selectedRenderGeometry = selectedBaseGeometry && presentation.shapeStyle === 'line'
+    ? asLineGeometry(selectedBaseGeometry)
+    : selectedBaseGeometry;
   const selectedHasGeometry = Boolean(
     selectedRenderGeometry?.polygon || selectedRenderGeometry?.lines.length,
   );
@@ -388,14 +440,7 @@ export const ParkingLayer = memo(({
           if (!hasGeometry) {
             if (fallbackShown >= MAX_FALLBACK_DOTS) return null;
             fallbackShown++;
-            return (
-              <GeometryFallbackMarker
-                key={`zone-fallback-${p.id}`}
-                parking={p}
-                selected={false}
-                onPress={onPressMarker}
-              />
-            );
+            return <ParkingDot key={`zone-dot-${p.id}`} parking={p} onPress={onPressMarker} />;
           }
 
           if (zoneShown >= MAX_ZONE_OUTLINES) return null;
@@ -405,6 +450,7 @@ export const ParkingLayer = memo(({
               key={`zone-${p.id}`}
               parking={p}
               simplified={presentation.simplifyZones}
+              shape={presentation.shapeStyle}
               onPress={onPressMarker}
             />
           );
@@ -437,7 +483,10 @@ export const ParkingLayer = memo(({
           if (individualShown >= MAX_INDIVIDUAL_MARKERS) return null;
           individualShown++;
           const parking = parkingMap.get(item.data.id) ?? item.data;
-          const feeKey = isPaidParking(parking.tags) ? 'paid' : 'free';
+          const feeKey = parkingTone(parking);
+          if (presentation.pointStyle === 'dot') {
+            return <ParkingDot key={`dot-${parking.id}`} parking={parking} onPress={onPressMarker} />;
+          }
           return (
             <ParkingMarker
               key={`${parking.id}-${feeKey}`}
@@ -454,7 +503,7 @@ export const ParkingLayer = memo(({
        * highlighted in medium/high; at low zoom only its selected P is shown.
        * The selection persists through pan, zoom, rotate and tilt.
        */}
-      {selectedParking && presentation.showZones && (
+      {selectedParking && presentation.showSelectedZone && (
         <SelectedGeometryLayer
           // Key by the selected id so switching selection REMOUNTS the whole
           // geometry subtree — this forces the old native Polygon/Polyline to
@@ -465,19 +514,18 @@ export const ParkingLayer = memo(({
           polygon={selectedPolygon}
           polyline={selectedPolyline}
           visible
-          paid={selectedPaid}
+          tone={selectedTone}
+          shape={presentation.shapeStyle}
         />
       )}
-      {selectedParking && presentation.showZones &&
-        !selectedHasGeometry && (
-        <GeometryFallbackMarker
-          key={`selected-zone-fallback-${selectedParking.id}`}
-          parking={selectedParking}
-          selected
-          onPress={onPressMarker}
-        />
+      {/* Zones / lines: a selected parking without a highlighted shape is a
+          larger ringed dot — the map never switches to "P" badges. */}
+      {selectedParking && presentation.pointStyle === 'dot'
+        && (!selectedHasGeometry || !presentation.showSelectedZone) && (
+        <ParkingDot key="selected-dot" parking={selectedParking} selected onPress={onPressMarker} />
       )}
-      {selectedParking && presentation.showMarkers && (
+      {/* P markers: the selected parking also gets its (larger) badge. */}
+      {selectedParking && presentation.pointStyle === 'badge' && (
         <ParkingMarker
           // Stable key — deliberately NOT including selectedParking.id.
           // Keying by id used to remount this marker (unmount+mount native
@@ -512,29 +560,8 @@ const styles = StyleSheet.create({
     // circular bubble at some zoom levels. The white border keeps it legible.
   },
   clusterText: { color: '#ffffff', fontWeight: '800' },
-  fallbackHitArea: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-  },
-  fallbackHitAreaSelected: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderWidth: 1,
-    borderColor: PARKING_ACCENT,
-  },
-  fallbackDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(71,85,105,0.72)',
-  },
-  fallbackDotSelected: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    backgroundColor: PARKING_ACCENT,
-  },
+  dotWrap: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2.5, borderColor: '#ffffff' },
+  dotSelected: { width: 20, height: 20, borderRadius: 10, borderWidth: 3 },
+  dotHalo: { position: 'absolute', width: 28, height: 28, borderRadius: 14 },
 });

@@ -16,6 +16,8 @@ export interface LocationProvider {
   getCurrent(): Promise<LocationSample | null>;
   /** Subscribe to live updates; resolves to an unsubscribe function. */
   watch(onSample: LocationListener, onError?: LocationErrorListener): Promise<() => void>;
+  /** Whether device location services are switched on (if the platform can tell). */
+  servicesEnabled?(): Promise<boolean>;
 }
 
 function toSample(loc: Location.LocationObject): LocationSample {
@@ -31,6 +33,14 @@ function toSample(loc: Location.LocationObject): LocationSample {
 }
 
 export class ExpoLocationProvider implements LocationProvider {
+  async servicesEnabled(): Promise<boolean> {
+    try {
+      return await Location.hasServicesEnabledAsync();
+    } catch {
+      return true;
+    }
+  }
+
   async ensurePermission(): Promise<boolean> {
     try {
       const current = await Location.getForegroundPermissionsAsync();
@@ -61,7 +71,7 @@ export class ExpoLocationProvider implements LocationProvider {
   ): Promise<() => void> {
     const enabled = await Location.hasServicesEnabledAsync();
     if (!enabled) {
-      onError?.(new NavigationError('GPS is off. Enable location services', true));
+      onError?.(new NavigationError('Location services are off. Turn them on in Settings', true, 'location_off'));
       return () => {};
     }
 

@@ -264,3 +264,302 @@ export function simplifyRenderGeometry(
     })),
   };
 }
+
+// ─── "Lines" display: every parking as ONE simple line ────────────────────────
+// Street parking already is a line (along the kerb). A parking AREA becomes the
+// line along its length through its middle: for long narrow bays (most Málaga
+// street parking) the averaged centre of both long sides — it follows bends
+// and curves; for other shapes the long axis of the minimum-area bounding
+// rectangle. A line that would leave the shape (L-shaped lots…) is replaced by
+// the next candidate, finally the longest edge — never a stripe across a road
+// or a building. Cached per ring.
+
+const centerLineCache = new WeakMap<LatLng[], LatLng[] | null>();
+/** Each end of the line stops this fraction of the length short of the edge. */
+const CENTER_LINE_END_INSET = 0.08;
+/** Shorter than this, a car park is a dot, not a line. */
+const MIN_CENTER_LINE_METERS = 4;
+/** Long and narrow (length ≥ this × width): follow the strip, bends included. */
+const STRIP_LENGTH_TO_WIDTH = 2.5;
+/** A drawn line must lie at least this much inside its parking. */
+const MIN_INSIDE_SHARE = 0.85;
+/** Strip ends split the outline into two long sides of similar length. */
+const STRIP_SIDES_BALANCE = 0.6;
+
+function convexHull(points: XY[]): XY[] {
+  const sorted = [...points].sort((a, b) => (a.x - b.x) || (a.y - b.y));
+  if (sorted.length < 3) return sorted;
+  const cross = (o: XY, a: XY, b: XY) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower: XY[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: XY[] = [];
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+interface AxisFrame {
+  ux: number; uy: number;
+  minU: number; maxU: number; minV: number; maxV: number;
+}
+
+/** Minimum-area bounding rectangle (rotating calipers over the convex hull). */
+function boundingFrame(points: XY[]): AxisFrame | null {
+  const hull = convexHull(points);
+  if (hull.length < 3) return null;
+  let best: (AxisFrame & { area: number }) | null = null;
+  for (let i = 0; i < hull.length; i += 1) {
+    const a = hull[i];
+    const b = hull[(i + 1) % hull.length];
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length < 1e-9) continue;
+    const ux = (b.x - a.x) / length;
+    const uy = (b.y - a.y) / length;
+    let minU = Infinity; let maxU = -Infinity; let minV = Infinity; let maxV = -Infinity;
+    for (const p of hull) {
+      const u = p.x * ux + p.y * uy;
+      const v = -p.x * uy + p.y * ux;
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u);
+      minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+    const area = (maxU - minU) * (maxV - minV);
+    if (!best || area < best.area) best = { area, ux, uy, minU, maxU, minV, maxV };
+  }
+  if (!best) return null;
+  // Normalise so u is always the LONG axis.
+  if (best.maxV - best.minV > best.maxU - best.minU) {
+    return {
+      ux: -best.uy, uy: best.ux,
+      minU: best.minV, maxU: best.maxV, minV: -best.maxU, maxV: -best.minU,
+    };
+  }
+  return best;
+}
+
+function pointInRing(point: XY, ring: XY[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const a = ring[i];
+    const b = ring[j];
+    if ((a.y > point.y) !== (b.y > point.y)
+      && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+function polylineLength(line: XY[]): number {
+  let total = 0;
+  for (let i = 1; i < line.length; i += 1) total += Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+  return total;
+}
+
+/** `count` points evenly spaced by arc length along `line` (first and last kept). */
+function resample(line: XY[], count: number): XY[] {
+  const total = polylineLength(line);
+  if (total <= 0 || line.length < 2) return Array.from({ length: count }, () => line[0]);
+  const out: XY[] = [];
+  let segment = 1;
+  let walked = 0;
+  for (let k = 0; k < count; k += 1) {
+    const target = (total * k) / (count - 1);
+    while (segment < line.length - 1
+      && walked + Math.hypot(line[segment].x - line[segment - 1].x, line[segment].y - line[segment - 1].y) < target) {
+      walked += Math.hypot(line[segment].x - line[segment - 1].x, line[segment].y - line[segment - 1].y);
+      segment += 1;
+    }
+    const a = line[segment - 1];
+    const b = line[segment];
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const t = length > 0 ? Math.min(1, Math.max(0, (target - walked) / length)) : 0;
+    out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  }
+  return out;
+}
+
+/** Share of points along `line` that lie inside the ring. */
+function insideShare(line: XY[], ring: XY[]): number {
+  const samples = resample(line, 21);
+  return samples.filter((point) => pointInRing(point, ring)).length / samples.length;
+}
+
+/**
+ * The end of a strip at the low (or high) end of the long axis: the midpoint
+ * of its short end edge, inserted into the ring (or the extreme vertex for a
+ * pointed end). Returns the ring and the end point object.
+ */
+function withEndPoint(ring: XY[], axis: (p: XY) => number, low: boolean, width: number): { ring: XY[]; end: XY } {
+  const n = ring.length;
+  let i = 0;
+  for (let k = 1; k < n; k += 1) {
+    if (low ? axis(ring[k]) < axis(ring[i]) : axis(ring[k]) > axis(ring[i])) i = k;
+  }
+  const prev = (i - 1 + n) % n;
+  const next = (i + 1) % n;
+  const ui = axis(ring[i]);
+  const j = Math.abs(axis(ring[prev]) - ui) <= Math.abs(axis(ring[next]) - ui) ? prev : next;
+  if (Math.abs(axis(ring[j]) - ui) > width * 0.75) return { ring, end: ring[i] };
+  const mid = { x: (ring[i].x + ring[j].x) / 2, y: (ring[i].y + ring[j].y) / 2 };
+  const insertAt = j === next ? i + 1 : i;
+  return { ring: [...ring.slice(0, insertAt), mid, ...ring.slice(insertAt)], end: mid };
+}
+
+/**
+ * The two short END edges of a strip-like shape (a street bay, also bent or
+ * curved): short edges (≈ the strip's width) whose midpoints are far apart and
+ * split the outline into two similar halves (the two long sides). Their
+ * midpoints are inserted into the ring. Null when the shape has no such ends.
+ */
+function stripEnds(points: XY[]): { ring: XY[]; a: XY; b: XY } | null {
+  const n = points.length;
+  let twiceArea = 0;
+  const lengths: number[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const p = points[i];
+    const q = points[(i + 1) % n];
+    twiceArea += p.x * q.y - q.x * p.y;
+    lengths.push(Math.hypot(q.x - p.x, q.y - p.y));
+  }
+  const perimeter = lengths.reduce((sum, l) => sum + l, 0);
+  if (perimeter <= 0) return null;
+  const widthEstimate = Math.abs(twiceArea) / perimeter; // ≈ strip width
+  const shortLimit = 1.6 * widthEstimate + 0.5;
+  const cumulative: number[] = [];
+  let walked = 0;
+  for (let i = 0; i < n; i += 1) { cumulative.push(walked + lengths[i] / 2); walked += lengths[i]; }
+  const mid = (i: number): XY => {
+    const p = points[i];
+    const q = points[(i + 1) % n];
+    return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+  };
+  const shortEdges = lengths.map((l, i) => (l <= shortLimit ? i : -1)).filter((i) => i >= 0);
+  let best: { i: number; j: number; distance: number } | null = null;
+  for (let x = 0; x < shortEdges.length; x += 1) {
+    for (let y = x + 1; y < shortEdges.length; y += 1) {
+      const i = shortEdges[x];
+      const j = shortEdges[y];
+      const along = cumulative[j] - cumulative[i];
+      const other = perimeter - along;
+      if (Math.min(along, other) / Math.max(along, other) < STRIP_SIDES_BALANCE) continue;
+      const a = mid(i);
+      const b = mid(j);
+      const distance = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!best || distance > best.distance) best = { i, j, distance };
+    }
+  }
+  if (!best) return null;
+  const a = mid(best.i);
+  const b = mid(best.j);
+  // Insert the later midpoint first so the earlier index stays valid.
+  const ring = [...points];
+  ring.splice(best.j + 1, 0, b);
+  ring.splice(best.i + 1, 0, a);
+  return { ring, a, b };
+}
+
+/**
+ * Centre line of a long, narrow shape (street-side bays, also bent or curved):
+ * walk both long sides from one short end to the other and average them, so
+ * the line follows the strip instead of cutting across a bend.
+ */
+function stripCenterLine(points: XY[], frame: AxisFrame): XY[] | null {
+  let ring: XY[];
+  let startPoint: XY;
+  let endPoint: XY;
+  const ends = stripEnds(points);
+  if (ends) {
+    ({ ring, a: startPoint, b: endPoint } = ends);
+  } else {
+    const axis = (p: XY) => p.x * frame.ux + p.y * frame.uy;
+    const width = frame.maxV - frame.minV;
+    const low = withEndPoint(points, axis, true, width);
+    const high = withEndPoint(low.ring, axis, false, width);
+    ring = high.ring;
+    startPoint = low.end;
+    endPoint = high.end;
+  }
+  const ia = ring.indexOf(startPoint);
+  const ib = ring.indexOf(endPoint);
+  if (ia < 0 || ib < 0 || ia === ib) return null;
+  const n = ring.length;
+  const forward: XY[] = [];
+  for (let k = ia; ; k = (k + 1) % n) { forward.push(ring[k]); if (k === ib) break; }
+  const backward: XY[] = [];
+  for (let k = ia; ; k = (k - 1 + n) % n) { backward.push(ring[k]); if (k === ib) break; }
+  const length = (polylineLength(forward) + polylineLength(backward)) / 2;
+  const count = Math.max(4, Math.min(40, Math.round(length / 4)));
+  const f = resample(forward, count);
+  const r = resample(backward, count);
+  return f.map((p, k) => ({ x: (p.x + r[k].x) / 2, y: (p.y + r[k].y) / 2 }));
+}
+
+/** Straight line along the long axis through the middle, a little short of the ends. */
+function axisLine(frame: AxisFrame): XY[] {
+  const fromUV = (u: number, v: number): XY => ({ x: u * frame.ux - v * frame.uy, y: u * frame.uy + v * frame.ux });
+  const inset = (frame.maxU - frame.minU) * CENTER_LINE_END_INSET;
+  const midV = (frame.minV + frame.maxV) / 2;
+  return [fromUV(frame.minU + inset, midV), fromUV(frame.maxU - inset, midV)];
+}
+
+/** The longest edge of the outline — always part of the shape. */
+function longestEdge(points: XY[]): XY[] {
+  let best: XY[] = [points[0], points[1]];
+  let bestLength = -1;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length > bestLength) { bestLength = length; best = [a, b]; }
+  }
+  return best;
+}
+
+function computeCenterLine(ring: LatLng[]): LatLng[] | null {
+  const cleaned = cleanPath(ring);
+  if (cleaned.length < 3) return null;
+  const closed = coordinateDistanceMeters(cleaned[0], cleaned[cleaned.length - 1]) < 0.75;
+  const source = closed ? cleaned.slice(0, -1) : cleaned;
+  if (source.length < 3) return null;
+  const projection = projectionFor(source);
+  const points = source.map(projection.toXY);
+  const frame = boundingFrame(points);
+  if (!frame) return null;
+  const length = frame.maxU - frame.minU;
+  const width = frame.maxV - frame.minV;
+  if (length < MIN_CENTER_LINE_METERS) return null;
+
+  // A line must stay on the parking: try the natural line for the shape, keep
+  // the first that lies (almost) entirely inside it.
+  const candidates: XY[][] = [];
+  const strip = length >= STRIP_LENGTH_TO_WIDTH * width ? stripCenterLine(points, frame) : null;
+  if (strip) candidates.push(strip);
+  candidates.push(axisLine(frame));
+  if (!strip) {
+    const skeleton = stripCenterLine(points, frame);
+    if (skeleton) candidates.push(skeleton);
+  }
+  const chosen = candidates.find((line) => insideShare(line, points) >= MIN_INSIDE_SHARE) ?? longestEdge(points);
+  const line = cleanPath(chosen.map(projection.toCoordinate));
+  return line.length >= 2 ? line : null;
+}
+
+/** The line along a car park's length (null when too small to be a line). */
+export function polygonCenterLine(ring: LatLng[]): LatLng[] | null {
+  const cached = centerLineCache.get(ring);
+  if (cached !== undefined) return cached;
+  const line = computeCenterLine(ring);
+  centerLineCache.set(ring, line);
+  return line;
+}
+
+/** Same parking, drawn only as lines: an area becomes its centre line. */
+export function asLineGeometry(geometry: ParkingRenderGeometry): ParkingRenderGeometry {
+  if (!geometry.polygon) return geometry;
+  const line = polygonCenterLine(geometry.polygon);
+  return { polygon: null, lines: line ? [{ side: 'center', coordinates: line }] : [] };
+}

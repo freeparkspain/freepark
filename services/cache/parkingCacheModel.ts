@@ -1,4 +1,5 @@
 import { BBox, LatLng, OsmParking } from '../../types/parking';
+import { isResolvedFeeInfo } from '../../shared/api/validate';
 
 export const PARKING_CACHE_VERSION = 2 as const;
 export const PARKING_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
@@ -17,6 +18,8 @@ export interface ParkingCacheEntry {
 export interface ParkingCoverage {
   bounds: BBox;
   fetchedAt: number;
+  /** The fetch included zone geometry (street-level search). */
+  geometry?: boolean;
 }
 
 export interface ParkingCacheSnapshot {
@@ -70,6 +73,10 @@ export function isValidParking(value: unknown): value is OsmParking {
   if (!isValidLatLng(value.position)) return false;
   if (!validateGeometry(value.polygon, 3) || !validateGeometry(value.polyline, 2)) return false;
   if (!isRecord(value.tags)) return false;
+  // Optional server fields: a corrupt cached fee must never reach the UI.
+  if (value.fee !== undefined && !isResolvedFeeInfo(value.fee)) return false;
+  if (value.entrance !== undefined && value.entrance !== null && !isValidLatLng(value.entrance)) return false;
+  if (value.osmRef !== undefined && value.osmRef !== null && typeof value.osmRef !== 'string') return false;
   return Object.entries(value.tags).every(
     ([key, tag]) => key.length > 0 && key.length <= 200 && typeof tag === 'string' && tag.length <= 2_000,
   );
@@ -155,7 +162,11 @@ export function decodeParkingCache(
       dropped += 1;
       continue;
     }
-    coverage.push({ bounds: candidate.bounds, fetchedAt: candidate.fetchedAt });
+    coverage.push({
+      bounds: candidate.bounds,
+      fetchedAt: candidate.fetchedAt,
+      ...(candidate.geometry === true ? { geometry: true } : {}),
+    });
   }
 
   const boundedEntries = newestEntries(entries, MAX_PERSISTED_PARKINGS);
@@ -181,7 +192,7 @@ export function compactCoverage(coverage: ParkingCoverage[]): ParkingCoverage[] 
   const deduped = new Map<string, ParkingCoverage>();
   for (const item of [...coverage].sort((a, b) => b.fetchedAt - a.fetchedAt)) {
     const b = item.bounds;
-    const key = `${b.south},${b.west},${b.north},${b.east}`;
+    const key = `${b.south},${b.west},${b.north},${b.east},${item.geometry === true}`;
     if (!deduped.has(key)) deduped.set(key, item);
   }
   return Array.from(deduped.values()).slice(0, MAX_COVERAGE_RECTS);
@@ -214,17 +225,49 @@ export function encodeParkingCache(snapshot: ParkingCacheSnapshot, now = Date.no
   if (entries.length < snapshot.entries.length) coverage = [];
 
   let json = envelopeJson(entries, coverage, now);
+  if (json.length <= MAX_CACHE_JSON_CHARS) return json;
+
+  // Over budget. Work on per-entry serialized sizes (linear) instead of
+  // re-serialising the whole envelope after every change (quadratic — seconds
+  // of JS-thread time once entries carry server fee details).
+  const entryChars = (entry: ParkingCacheEntry) => JSON.stringify(entry).length + 1; // + comma
+  const sizes = entries.map(entryChars);
+  let total = json.length;
 
   // Geometry is an optional enhancement. Strip the oldest rings first while
   // retaining marker data and therefore the validity of exact coverage.
-  for (let i = entries.length - 1; json.length > MAX_CACHE_JSON_CHARS && i >= 0; i -= 1) {
+  let strippedGeometry = false;
+  for (let i = entries.length - 1; total > MAX_CACHE_JSON_CHARS && i >= 0; i -= 1) {
     const entry = entries[i];
     if (entry.parking.polygon || entry.parking.polyline) {
       entries[i] = { ...entry, parking: { ...entry.parking, polygon: null, polyline: null } };
-      json = envelopeJson(entries, coverage, now);
+      const size = entryChars(entries[i]);
+      total -= sizes[i] - size;
+      sizes[i] = size;
+      strippedGeometry = true;
     }
   }
+  // Areas whose shapes were dropped must not claim "loaded with geometry",
+  // or zones there would never be fetched again.
+  if (strippedGeometry) {
+    coverage = coverage.map(({ bounds, fetchedAt }) => ({ bounds, fetchedAt }));
+  }
 
+  if (total > MAX_CACHE_JSON_CHARS) {
+    // Dropping entries invalidates exact coverage.
+    const coverageChars = JSON.stringify(coverage).length - 2;
+    total -= coverageChars;
+    coverage = [];
+    let keep = entries.length;
+    while (total > MAX_CACHE_JSON_CHARS && keep > 0) {
+      keep -= 1;
+      total -= sizes[keep];
+    }
+    entries = entries.slice(0, keep);
+  }
+
+  json = envelopeJson(entries, coverage, now);
+  // Safety net for estimate drift: never exceed the budget.
   while (json.length > MAX_CACHE_JSON_CHARS && entries.length > 0) {
     entries = entries.slice(0, -1);
     coverage = [];
