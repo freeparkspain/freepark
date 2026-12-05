@@ -1,0 +1,26 @@
+# Dependabot for FreePark.
+# - App (Expo): versions are pinned per Expo SDK, so only SECURITY updates are
+#   proposed here (limit 0 disables routine version bumps). SDK upgrades are done
+#   deliberately with `npx expo install --fix` (devops agent, owner decision).
+# - API (backend/): weekly, minor + patch grouped into one PR.
+# - GitHub Actions: monthly.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      backend-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
