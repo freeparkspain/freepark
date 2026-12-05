@@ -31,7 +31,7 @@ jobs:
       EXTRACT_URL: https://download.geofabrik.de/europe/spain/andalucia-latest.osm.pbf
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: actions/setup-node@v5
