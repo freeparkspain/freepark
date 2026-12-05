@@ -1,0 +1,63 @@
+# FreePark CI: app (types, Jest, lint ratchet) + API (types, Vitest on
+# PGlite + PostGIS, build). Runs on pushes to the development branches, on every
+# pull request, weekly (to catch dependency/API drift) and by hand.
+name: CI
+
+on:
+  push:
+    branches: [main, navi]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC (runs on the default branch only)
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: App (Expo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npx tsc --noEmit -p .
+      - name: Unit tests (Jest)
+        run: npx jest --ci
+      - name: Lint ratchet (whole project, no new errors)
+        run: node scripts/lint-ratchet.js
+      - name: Expo doctor (informational)
+        run: npx expo-doctor
+        continue-on-error: true
+
+  api:
+    name: API (backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Tests (Vitest on PGlite + PostGIS)
+        run: npm test
+      - name: Build
+        run: npm run build

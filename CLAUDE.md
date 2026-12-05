@@ -56,3 +56,7 @@ A React Native (Expo) app + Node API that find parking in Málaga, Spain, say ho
 ## Adding Data Sources / Cities
 
 See `docs/DATA_SOURCES.md` (GeoJSON sources via `SOURCES_CONFIG_FILE`, custom `SourceAdapter`s, cities in `shared/cities.ts`).
+
+## AI Team
+
+The main session is the lead: it plans, delegates to the subagents in `.claude/agents/` (mobile-dev, navigation-dev, backend-dev, parking-rules, data-sources, qa-tester, code-reviewer, ux-reviewer, devops), verifies and opens PRs. Workflow, owner-approval rules and the PR process: `.claude/rules/orchestration.md` (auto-loaded). Hooks in `.claude/settings.json` + `.claude/hooks/`; CI in `.github/workflows/`.

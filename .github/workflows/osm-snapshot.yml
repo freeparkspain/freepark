@@ -1,0 +1,99 @@
+# Monthly rebuild of the bundled OSM parking snapshot (data/osm/<city>-parking.json)
+# from the Geofabrik Andalucía extract, then a pull request for review.
+#
+# One-time GitHub setting needed for the PR step:
+#   Settings → Actions → General → Workflow permissions →
+#   "Allow GitHub Actions to create and approve pull requests".
+# Without it the branch is still pushed and the job prints a compare link.
+# Note: PRs opened with GITHUB_TOKEN do not trigger CI by themselves, so the
+# snapshot test runs here before the PR is opened.
+name: OSM snapshot
+
+on:
+  schedule:
+    - cron: '0 4 3 * *' # 3rd of every month, 04:00 UTC (default branch only)
+  workflow_dispatch:
+    inputs:
+      city:
+        description: City id from shared/cities.ts
+        default: malaga
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CITY: ${{ inputs.city || 'malaga' }}
+      EXTRACT_URL: https://download.geofabrik.de/europe/spain/andalucia-latest.osm.pbf
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Download Geofabrik extract
+        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/extract.osm.pbf" "$EXTRACT_URL"
+
+      - name: Build snapshot
+        run: |
+          pip install osmium
+          FILE="data/osm/${CITY}-parking.json"
+          BEFORE=$(node -e "try{console.log(require('./$FILE').elements.length)}catch{console.log(0)}")
+          python scripts/build_parking_snapshot.py "$RUNNER_TEMP/extract.osm.pbf" --city "$CITY"
+          AFTER=$(node -e "console.log(require('./$FILE').elements.length)")
+          echo "BEFORE=$BEFORE" >> "$GITHUB_ENV"
+          echo "AFTER=$AFTER" >> "$GITHUB_ENV"
+          echo "Elements: $BEFORE -> $AFTER"
+          # Sanity guard: never propose a snapshot that lost more than 20 % of its data.
+          if [ "$BEFORE" -gt 0 ] && [ $((AFTER * 100 / BEFORE)) -lt 80 ]; then
+            echo "::error::Snapshot shrank from $BEFORE to $AFTER elements — refusing to open a PR."
+            exit 1
+          fi
+
+      - name: Check for changes
+        id: diff
+        run: |
+          if git diff --quiet -- data/osm; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Snapshot unchanged."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify the app still parses it
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          npm ci
+          npx jest --ci __tests__/bundledSnapshotFile.test.ts __tests__/bundledParkings.test.ts
+
+      - name: Open pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BASE="${GITHUB_REF_NAME}"
+          BRANCH="data/osm-snapshot-${CITY}-$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add data/osm
+          git commit -m "Update ${CITY} OSM parking snapshot (${BEFORE} -> ${AFTER} elements)"
+          git push -u origin "$BRANCH"
+          BODY="Automated monthly rebuild from the Geofabrik Andalucía extract (scripts/build_parking_snapshot.py).
+
+          - Elements: ${BEFORE} -> ${AFTER}
+          - Data: (c) OpenStreetMap contributors, ODbL 1.0
+          - Checked: __tests__/bundledSnapshotFile.test.ts (parses with the app parser)
+
+          Review: spot-check a few parkings on the map before merging."
+          gh pr create --base "$BASE" --head "$BRANCH" \
+            --title "Update ${CITY} OSM parking snapshot" --body "$BODY" \
+            || echo "::warning::Could not open the PR automatically. Open it here: https://github.com/${GITHUB_REPOSITORY}/compare/${BASE}...${BRANCH}?expand=1"
