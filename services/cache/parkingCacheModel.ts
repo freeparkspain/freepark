@@ -3,8 +3,22 @@ import { isResolvedFeeInfo } from '../../shared/api/validate';
 
 export const PARKING_CACHE_VERSION = 2 as const;
 export const PARKING_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
-export const MAX_MEMORY_PARKINGS = 2_500;
-export const MAX_PERSISTED_PARKINGS = 1_500;
+/**
+ * Live (server / Overpass) parkings kept in the in-memory session cache.
+ * Parkings from the bundled OSM snapshot do NOT count against this cap — they
+ * can always be re-merged from the bundle (Málaga: ~4 900). Sized above a whole
+ * city view at the widest fetch zoom, so a normal session never evicts; when it
+ * does, the parkings FARTHEST from the current view go first
+ * (planMemoryEviction). ~6 000 light objects (~7 vertices each on average) is
+ * a few MB of JS heap.
+ */
+export const MAX_MEMORY_PARKINGS = 6_000;
+/**
+ * Live parkings written to AsyncStorage (bundled ones are never persisted —
+ * they ship with the app). Nearest to the last view first; MAX_CACHE_JSON_CHARS
+ * still bounds the size (far zone shapes are stripped first).
+ */
+export const MAX_PERSISTED_PARKINGS = 3_000;
 export const MAX_COVERAGE_RECTS = 64;
 export const MAX_CACHE_JSON_CHARS = 2_000_000;
 
@@ -187,6 +201,82 @@ export function newestEntries(entries: ParkingCacheEntry[], limit: number): Park
   return Array.from(unique.values()).slice(0, limit);
 }
 
+/** Squared ground distance (degrees², longitude scaled by cos(latitude)). */
+function groundDistanceSq(a: LatLng, b: LatLng): number {
+  const dLat = a.latitude - b.latitude;
+  const dLon = (a.longitude - b.longitude) * Math.cos((b.latitude * Math.PI) / 180);
+  return dLat * dLat + dLon * dLon;
+}
+
+/**
+ * Keep at most `limit` entries (one per id, the newest version). With an
+ * `anchor` (the current view centre) the nearest are kept and the result is
+ * ordered nearest-first; without one, newest-first.
+ */
+export function nearestEntries(
+  entries: ParkingCacheEntry[],
+  limit: number,
+  anchor: LatLng | null,
+): ParkingCacheEntry[] {
+  const unique = newestEntries(entries, Number.POSITIVE_INFINITY);
+  if (!anchor) return unique.slice(0, limit);
+  return unique
+    .map((entry) => ({ entry, distance: groundDistanceSq(entry.parking.position, anchor) }))
+    .sort((a, b) => a.distance - b.distance || b.entry.updatedAt - a.entry.updatedAt)
+    .slice(0, limit)
+    .map(({ entry }) => entry);
+}
+
+export interface EvictionCandidate {
+  id: string;
+  position: LatLng;
+  updatedAt: number;
+  /** From the bundled OSM snapshot: never evicted, not counted against the limit. */
+  bundled?: boolean;
+}
+
+/**
+ * Which cached parkings to drop so at most `limit` LIVE parkings remain.
+ * Bundled-snapshot parkings are never evicted and not counted (they can always
+ * be re-merged from the bundle). Never the `protectedIds` (the batch just
+ * loaded) unless they alone exceed the limit; otherwise the FARTHEST from
+ * `anchor` (the current view centre) go first, so what the user is looking at
+ * stays. Without an anchor the oldest go first.
+ */
+export function planMemoryEviction(
+  candidates: readonly EvictionCandidate[],
+  limit: number,
+  anchor: LatLng | null,
+  protectedIds: ReadonlySet<string> = new Set(),
+): string[] {
+  const live = candidates.filter((candidate) => candidate.bundled !== true);
+  if (live.length <= limit) return [];
+  const ranked = live
+    .map((candidate) => ({
+      candidate,
+      isProtected: protectedIds.has(candidate.id),
+      distance: anchor ? groundDistanceSq(candidate.position, anchor) : 0,
+    }))
+    .sort((a, b) => {
+      if (a.isProtected !== b.isProtected) return a.isProtected ? -1 : 1;
+      if (a.distance !== b.distance) return a.distance - b.distance;
+      return b.candidate.updatedAt - a.candidate.updatedAt;
+    });
+  return ranked.slice(Math.max(0, limit)).map(({ candidate }) => candidate.id);
+}
+
+/**
+ * Coverage rectangles promise "every parking of that response is cached".
+ * After some parkings were dropped, only the rectangles that contained one of
+ * them lose that promise — the rest stay valid (no needless refetch).
+ */
+export function pruneCoverage(coverage: ParkingCoverage[], removed: readonly LatLng[]): ParkingCoverage[] {
+  if (removed.length === 0) return coverage;
+  return coverage.filter(({ bounds }) => !removed.some((point) =>
+    point.latitude >= bounds.south && point.latitude <= bounds.north
+    && point.longitude >= bounds.west && point.longitude <= bounds.east));
+}
+
 /** Keep exact successful rectangles; only exact duplicates are collapsed. */
 export function compactCoverage(coverage: ParkingCoverage[]): ParkingCoverage[] {
   const deduped = new Map<string, ParkingCoverage>();
@@ -218,11 +308,25 @@ function envelopeJson(entries: ParkingCacheEntry[], coverage: ParkingCoverage[],
   return JSON.stringify(envelope);
 }
 
-/** Bound both item count and serialized size before touching AsyncStorage. */
-export function encodeParkingCache(snapshot: ParkingCacheSnapshot, now = Date.now()): string {
-  let entries = newestEntries(snapshot.entries, MAX_PERSISTED_PARKINGS);
+/**
+ * Bound both item count and serialized size before touching AsyncStorage.
+ * With an `anchor` (the current view centre) the nearest parkings are kept and
+ * the farthest lose their zone shapes first; coverage is dropped only for
+ * rectangles that contained a dropped parking.
+ */
+export function encodeParkingCache(
+  snapshot: ParkingCacheSnapshot,
+  now = Date.now(),
+  anchor: LatLng | null = null,
+): string {
+  let entries = nearestEntries(snapshot.entries, MAX_PERSISTED_PARKINGS, anchor);
   let coverage = compactCoverage(snapshot.coverage);
-  if (entries.length < snapshot.entries.length) coverage = [];
+  if (entries.length < snapshot.entries.length) {
+    const kept = new Set(entries);
+    coverage = pruneCoverage(coverage, snapshot.entries
+      .filter((entry) => !kept.has(entry))
+      .map((entry) => entry.parking.position));
+  }
 
   let json = envelopeJson(entries, coverage, now);
   if (json.length <= MAX_CACHE_JSON_CHARS) return json;
@@ -254,23 +358,24 @@ export function encodeParkingCache(snapshot: ParkingCacheSnapshot, now = Date.no
   }
 
   if (total > MAX_CACHE_JSON_CHARS) {
-    // Dropping entries invalidates exact coverage.
-    const coverageChars = JSON.stringify(coverage).length - 2;
-    total -= coverageChars;
-    coverage = [];
+    // Dropping entries (the farthest / oldest, at the end) invalidates the
+    // exact coverage that contained them. The estimate keeps all coverage, so
+    // pruning it afterwards can only shrink the result.
     let keep = entries.length;
     while (total > MAX_CACHE_JSON_CHARS && keep > 0) {
       keep -= 1;
       total -= sizes[keep];
     }
+    coverage = pruneCoverage(coverage, entries.slice(keep).map((entry) => entry.parking.position));
     entries = entries.slice(0, keep);
   }
 
   json = envelopeJson(entries, coverage, now);
   // Safety net for estimate drift: never exceed the budget.
   while (json.length > MAX_CACHE_JSON_CHARS && entries.length > 0) {
+    const dropped = entries[entries.length - 1];
     entries = entries.slice(0, -1);
-    coverage = [];
+    coverage = pruneCoverage(coverage, [dropped.parking.position]);
     json = envelopeJson(entries, coverage, now);
   }
 
@@ -333,4 +438,48 @@ export function coveredFraction(target: BBox, coverage: ParkingCoverage[]): numb
 export function isContainedInAny(target: BBox, coverage: ParkingCoverage[]): boolean {
   return coverage.some(({ bounds }) => target.south >= bounds.south && target.west >= bounds.west
     && target.north <= bounds.north && target.east <= bounds.east);
+}
+
+// ─── Restoring the persisted cache next to the bundled snapshot ──────────────
+// The bundled snapshot can be merged BEFORE the AsyncStorage restore finishes
+// (the first viewport load races the hydration). Bundled items carry the
+// snapshot's date, so a newer live record restored afterwards must win —
+// otherwise the live record is lost and later dropped from storage too.
+
+/** What is cached for an id right now (for the restore decision). */
+export interface CachedEntryState {
+  updatedAt: number;
+  /** The cached version came from the bundled snapshot. */
+  bundled:   boolean;
+}
+
+/**
+ * Whether a persisted entry replaces what is cached for its id. A live entry
+ * fetched at/after the snapshot date always replaces a bundled one; otherwise
+ * the newer `updatedAt` wins. Pure.
+ */
+export function restoredEntryWins(
+  existing: CachedEntryState | null,
+  entry: ParkingCacheEntry,
+  snapshotGeneratedAtMs: number | null,
+): boolean {
+  if (!existing) return true;
+  if (existing.bundled) {
+    const fetchedAt = entry.parking.fetchedAt ?? entry.updatedAt;
+    return snapshotGeneratedAtMs === null || fetchedAt >= snapshotGeneratedAtMs;
+  }
+  return entry.updatedAt > existing.updatedAt;
+}
+
+/**
+ * OSM ids whose server twin is among `entries`: a server record (`backend`,
+ * with `osmRef`) carries the multi-source status, so its plain OSM copy (e.g.
+ * from the snapshot, fee=no → "Free · unverified") must not be shown beside it.
+ */
+export function osmTwinsReplacedBy(entries: readonly ParkingCacheEntry[]): string[] {
+  const twins: string[] = [];
+  for (const { parking } of entries) {
+    if (parking.dataSource === 'backend' && parking.osmRef) twins.push(parking.osmRef);
+  }
+  return twins;
 }

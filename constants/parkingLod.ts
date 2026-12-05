@@ -128,3 +128,89 @@ export const getParkingLod = (
 // utils/parkingGeometry.simplifiedZoneGeometry. Coarse enough to cut vertex
 // counts hard, fine enough that a bay outline still reads correctly.
 export const ZONE_SIMPLIFY_TOLERANCE_M = 6;
+
+// ─── Render budgets (how many native map objects ParkingLayer may mount) ──────
+// Sized from the bundled Málaga snapshot (densest area: the Centro). With the
+// app's zoom (zoomFromDelta) on an iPhone portrait screen, Centro holds about
+// 370 parkings strictly in view at zoom 14 and ~650 with the zone margin below;
+// medium LOD stays on down to zoom 13.6 (hysteresis), where the strict view
+// holds ~650–700. Almost all of them carry a shape, averaging ~7 vertices after
+// medium simplification — so the native OVERLAY COUNT is the cost that matters,
+// not vertices. Apple Maps / Google Maps draw ~1000 simple overlays without
+// pan/zoom jank; the budgets keep below that. If a budget still bites, the
+// layer prefers parkings inside the strict viewport (nearest the centre first)
+// and reports how many in-view parkings it had to skip (onTruncated), so the
+// screen can say "Zoom in to see all parkings" instead of failing silently.
+
+/**
+ * Margin (fraction of the viewport span, each side) within which zone shapes
+ * stay mounted, so shapes near the edge don't vanish mid-gesture (the viewport
+ * only updates once a pan settles). Tighter than the clustering margin because
+ * a shape is heavier than a marker icon.
+ */
+export const ZONE_VIEWPORT_PAD_RATIO = 0.15;
+
+/**
+ * Margin (fraction of the viewport span, each side) of the clustering query
+ * box: Supercluster only returns points inside it, so markers on the visible
+ * edge would otherwise blink out during a pan/zoom.
+ */
+export const CLUSTER_VIEWPORT_PAD_RATIO = 0.3;
+
+/**
+ * Native overlays ZoneOutline mounts per drawn line: an invisible wide
+ * touch line + the visible stroke. A kerb with parking on both sides is two
+ * lines (4 overlays); an area drawn as a zone is one polygon.
+ */
+export const OVERLAYS_PER_LINE = 2;
+
+/**
+ * Max native zone OVERLAYS (polygons + polylines — the real cost, see
+ * utils/parkingRenderBudget.zoneOverlayCost) at medium LOD. "Lines" draws
+ * every parking as lines (2 overlays per side), so it reaches this first.
+ */
+export const MAX_ZONE_OVERLAYS_MEDIUM = 1_000;
+/**
+ * Max zone overlays at high LOD — full-resolution rings, but the view is ~4×
+ * smaller (Centro at zoom 16 holds well under 100 parkings), so this never
+ * bites in practice; it only bounds a pathological dataset.
+ */
+export const MAX_ZONE_OVERLAYS_HIGH = 1_000;
+
+/**
+ * Max custom-view point markers ("P" badges, status dots, clusters) mounted at
+ * once. Each is a native view rasterised via the tracksViewChanges warm-up —
+ * far heavier than an overlay — so the budget is lower. Clustering adapts to
+ * stay inside it (see CLUSTER_INDEX_MAX_ZOOM) instead of dropping markers.
+ */
+export const MAX_POINT_MARKERS = 200;
+
+/** Supercluster pixel grouping radius (in Supercluster's 256 px tile space). */
+export const CLUSTER_RADIUS_PX = 60;
+/**
+ * Normal behaviour: clusters only up to this zoom; above it every parking is
+ * its own marker (neighbourhood / street views never group "P" icons).
+ */
+export const CLUSTER_MAX_ZOOM = 13;
+/**
+ * The spatial index is built up to this (finer) zoom so that, ONLY when a
+ * dense view above CLUSTER_MAX_ZOOM would exceed MAX_POINT_MARKERS, the
+ * finest clustering that fits the budget is used — overlapping markers merge
+ * into a counted cluster instead of being silently dropped.
+ */
+export const CLUSTER_INDEX_MAX_ZOOM = 16;
+
+/** Shape / dot budgets for the zones & lines displays at a given LOD. */
+export interface ZoneRenderBudget {
+  /** Native overlays for parkings with a shape. */
+  overlays: number;
+  /** Markers for parkings without a shape. */
+  dots:     number;
+}
+
+export function zoneRenderBudget(lod: ParkingLod): ZoneRenderBudget {
+  return {
+    overlays: lod === 'high' ? MAX_ZONE_OVERLAYS_HIGH : MAX_ZONE_OVERLAYS_MEDIUM,
+    dots:     MAX_POINT_MARKERS,
+  };
+}

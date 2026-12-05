@@ -2,7 +2,14 @@ import { useMemo } from 'react';
 import Supercluster from 'supercluster';
 import { OsmParking, LatLng, BBox } from '../types/parking';
 import { deltaToZoom } from '../utils/geo';
-import { parkingClusterSignature } from '../utils/parkingCluster';
+import { parkingClusterSignature, queryClustersWithinBudget } from '../utils/parkingCluster';
+import {
+  CLUSTER_INDEX_MAX_ZOOM,
+  CLUSTER_MAX_ZOOM,
+  CLUSTER_RADIUS_PX,
+  CLUSTER_VIEWPORT_PAD_RATIO,
+  MAX_POINT_MARKERS,
+} from '../constants/parkingLod';
 
 // ─── Public types (unchanged — ParkingLayer depends on these) ─────────────────
 
@@ -23,13 +30,15 @@ export type LayerItem = ClusterItem | ParkingItem;
 // ─── Internal supercluster point shape ───────────────────────────────────────
 
 type PointProps = { parking: OsmParking };
+type ClusterProps = PointProps | Supercluster.ClusterProperties;
 
-// Fraction of the viewport span added as a margin on each side before querying
-// Supercluster. Supercluster only returns points INSIDE the bbox, so an
-// un-padded viewport makes markers sitting exactly on the visible edge blink out
-// the moment the user pans or zooms. A margin keeps those boundary markers
-// rendered so icons don't disappear during map movement.
-const VIEWPORT_PAD_RATIO = 0.3;
+function isClusterProps(props: ClusterProps): props is Supercluster.ClusterProperties {
+  return (props as Supercluster.ClusterProperties).cluster === true;
+}
+
+// Supercluster only returns points INSIDE the bbox, so the query box is padded
+// by CLUSTER_VIEWPORT_PAD_RATIO (constants/parkingLod) on each side — markers
+// on the visible edge then stay rendered through a pan/zoom.
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 //
@@ -44,13 +53,23 @@ const VIEWPORT_PAD_RATIO = 0.3;
 // The viewport bbox is required so supercluster can skip all tiles outside
 // the screen — this is exactly what makes it faster than the old grid approach.
 
+// Marker budget: above CLUSTER_MAX_ZOOM parkings are normally returned one by
+// one. In a dense view (Málaga Centro at zoom 14 holds ~950 parkings inside the
+// padded query box) that used to exceed ParkingLayer's marker cap, which then
+// dropped markers arbitrarily. Now the finest clustering that fits
+// `maxMarkers` is used instead (see queryClustersWithinBudget) — nothing
+// disappears; dense spots show a counted cluster that zooms in on tap.
+
 export const useClustering = (
   parkings:       OsmParking[],
   latitudeDelta:  number,
   viewportBounds: BBox,
+  maxMarkers:     number = MAX_POINT_MARKERS,
 ): LayerItem[] => {
 
-  const indexSignature = parkingClusterSignature(parkings);
+  // Memoised on the array identity: the signature is an O(n) string build and
+  // `parkings` only changes after a load, not on every pan/zoom re-render.
+  const indexSignature = useMemo(() => parkingClusterSignature(parkings), [parkings]);
 
   // ── Level 1: build spatial index ──────────────────────────────────────────
   // Rebuild only when IDs or positions change. Geometry/tag-only updates keep
@@ -59,12 +78,13 @@ export const useClustering = (
   // the native marker layer.
   const index = useMemo(() => {
     const sc = new Supercluster<PointProps>({
-      radius:  60,   // pixel grouping radius at each zoom level
-      // Cluster ONLY at far zoom. Above zoom 13 (medium + close views) points
-      // are returned individually, so the "P" icons are never grouped when the
-      // user is looking at a neighbourhood/street; clusters appear only when
-      // zoomed out to district/city level.
-      maxZoom: 13,
+      radius:  CLUSTER_RADIUS_PX, // pixel grouping radius at each zoom level
+      // Normally clusters ONLY at far zoom (<= CLUSTER_MAX_ZOOM): above it the
+      // query asks for raw points, so "P" icons are never grouped when the user
+      // looks at a neighbourhood/street. The index is still built up to
+      // CLUSTER_INDEX_MAX_ZOOM so a view too dense for the marker budget can
+      // fall back to a fine clustering instead of dropping markers.
+      maxZoom: CLUSTER_INDEX_MAX_ZOOM,
       minZoom: 1,
     });
     // Only feed finite, in-range coordinates to Supercluster — a NaN/Infinity
@@ -106,10 +126,10 @@ export const useClustering = (
     if (![west, south, east, north].every(Number.isFinite)) return [];
 
     // Pad the query bbox so markers on the visible edge stay rendered through a
-    // pan/zoom (see VIEWPORT_PAD_RATIO). Clamp to valid lat/lon so an extreme
+    // pan/zoom (see CLUSTER_VIEWPORT_PAD_RATIO). Clamp to valid lat/lon so an extreme
     // viewport can't hand Supercluster an out-of-range bbox.
-    const padLon = (east - west) * VIEWPORT_PAD_RATIO;
-    const padLat = (north - south) * VIEWPORT_PAD_RATIO;
+    const padLon = (east - west) * CLUSTER_VIEWPORT_PAD_RATIO;
+    const padLat = (north - south) * CLUSTER_VIEWPORT_PAD_RATIO;
     const bbox: [number, number, number, number] = [
       Math.max(-180, west  - padLon),
       Math.max(-90,  south - padLat),
@@ -117,25 +137,31 @@ export const useClustering = (
       Math.min(90,   north + padLat),
     ];
 
-    return index.getClusters(bbox, zoom).map(feature => {
+    const { items } = queryClustersWithinBudget(
+      zoom,
+      (queryZoom) => index.getClusters(bbox, queryZoom),
+      { clusterMaxZoom: CLUSTER_MAX_ZOOM, indexMaxZoom: CLUSTER_INDEX_MAX_ZOOM, budget: maxMarkers },
+    );
+
+    return items.map((feature): LayerItem => {
       const [lon, lat] = feature.geometry.coordinates;
       const position: LatLng = { latitude: lat, longitude: lon };
-      const props = feature.properties as any;
+      const props: ClusterProps = feature.properties;
 
       // Supercluster sets cluster:true on aggregated features
-      if (props.cluster === true) {
+      if (isClusterProps(props)) {
         return {
-          type:     'cluster' as const,
-          id:       `c_${props.cluster_id as number}`,
+          type:     'cluster',
+          id:       `c_${props.cluster_id}`,
           position,
-          count:    props.point_count as number,
+          count:    props.point_count,
         };
       }
 
       return {
-        type: 'parking' as const,
-        data: (props as PointProps).parking,
+        type: 'parking',
+        data: props.parking,
       };
     });
-  }, [index, latitudeDelta, viewportBounds]);
+  }, [index, latitudeDelta, viewportBounds, maxMarkers]);
 };

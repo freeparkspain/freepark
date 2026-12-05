@@ -80,18 +80,18 @@ describe('parking cache updates and bounds', () => {
     expect(merged.polygon).toBe(polygon);
   });
 
-  it('bounds persistence and drops coverage if base markers were evicted', () => {
+  it('bounds persistence and drops only the coverage that held a dropped marker', () => {
+    // The oldest entry (dropped) sits apart, inside its own fetched rectangle.
     const entries = Array.from({ length: MAX_PERSISTED_PARKINGS + 1 }, (_, index) => ({
-      parking: parking(`w${index}`),
+      parking: index === MAX_PERSISTED_PARKINGS ? parking(`w${index}`, 0.5, 0.5) : parking(`w${index}`),
       updatedAt: NOW - index,
     }));
-    const encoded = encodeParkingCache({
-      entries,
-      coverage: [{ bounds: { south: 0, west: 0, north: 1, east: 1 }, fetchedAt: NOW }],
-    }, NOW);
+    const heldDropped = { bounds: { south: 0, west: 0, north: 1, east: 1 }, fetchedAt: NOW };
+    const stillValid = { bounds: { south: 36.7, west: -4.43, north: 36.73, east: -4.41 }, fetchedAt: NOW };
+    const encoded = encodeParkingCache({ entries, coverage: [heldDropped, stillValid] }, NOW);
     const parsed = JSON.parse(encoded);
     expect(parsed.entries).toHaveLength(MAX_PERSISTED_PARKINGS);
-    expect(parsed.coverage).toEqual([]);
+    expect(parsed.coverage).toEqual([stillValid]);
   });
 });
 

@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { Marker, Polygon, Polyline } from 'react-native-maps';
 import { OsmParking, LatLng, BBox } from '../types/parking';
@@ -6,10 +6,15 @@ import { useClustering, ClusterItem } from '../hooks/useClustering';
 import { parkingTone } from '../utils/parkingFee';
 import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
 import {
+  CLUSTER_VIEWPORT_PAD_RATIO,
+  MAX_POINT_MARKERS,
   ParkingLod,
   ZONE_SIMPLIFY_TOLERANCE_M,
+  ZONE_VIEWPORT_PAD_RATIO,
   parkingLayerPresentation,
+  zoneRenderBudget,
 } from '../constants/parkingLod';
+import { pointExtent, selectParkingsForViewport, zoneOverlayCost } from '../utils/parkingRenderBudget';
 import { MapDisplay } from '../constants/mapDisplay';
 import { asLineGeometry, parkingRenderGeometry, simplifyRenderGeometry } from '../utils/parkingGeometry';
 import { ParkingMarker, PARKING_ACCENT_DEEP } from './ParkingMarker';
@@ -296,21 +301,25 @@ ParkingDot.displayName = 'ParkingDot';
 
 // ─── ParkingLayer ─────────────────────────────────────────────────────────────
 
-// Safety cap on simultaneously-rendered individual (non-clustered) markers.
-// Clustering normally keeps the on-screen count far below this; the cap only
-// guards against a pathological viewport trying to mount thousands at once.
-const MAX_INDIVIDUAL_MARKERS = 150;
-// Independent cap for zone outlines (only zones that actually carry geometry are
-// ever drawn). The zones nearest the centre of the view are kept.
-const MAX_ZONE_OUTLINES = 300;
-// How far beyond the strict viewport zone outlines stay mounted (fraction of
-// the viewport span) — see the comment above zoneParkings. Half of
-// useClustering's own VIEWPORT_PAD_RATIO (0.3): zone geometry is heavier to
-// render than a marker icon, so the buffer is kept tighter while still
-// bounded by MAX_ZONE_OUTLINES regardless.
-const ZONE_VIEWPORT_PAD_RATIO = 0.15;
-// Point-only objects are secondary in zone mode; bounded like the zones.
-const MAX_FALLBACK_DOTS = 150;
+// Render budgets (zone shapes, dots, markers) and the zone margin live in
+// constants/parkingLod — sized so a dense city view draws every parking in
+// view; see the comment there. Selection is utils/parkingRenderBudget (pure).
+
+interface ZoneSelection {
+  shapes:       OsmParking[];
+  dots:         OsmParking[];
+  hiddenInView: number;
+}
+
+const EMPTY_ZONE_SELECTION: ZoneSelection = { shapes: [], dots: [], hiddenInView: 0 };
+
+interface MarkerSelection {
+  clusters:     ClusterItem[];
+  parkings:     OsmParking[];
+  hiddenInView: number;
+}
+
+const EMPTY_MARKER_SELECTION: MarkerSelection = { clusters: [], parkings: [], hiddenInView: 0 };
 
 interface Props {
   parkings:          OsmParking[];
@@ -333,6 +342,13 @@ interface Props {
   lod: ParkingLod;
   /** The user's choice: zones or "P" markers (constants/mapDisplay). */
   display: MapDisplay;
+  /**
+   * Optional: called with the number of parkings INSIDE the viewport that the
+   * render budget could not draw (0 once everything in view fits again). Only
+   * called when that number changes. Lets the screen show "Zoom in to see all
+   * parkings" instead of hiding parkings silently.
+   */
+  onTruncated?: (hiddenCount: number) => void;
 }
 
 export const ParkingLayer = memo(({
@@ -346,6 +362,7 @@ export const ParkingLayer = memo(({
   selectedPolyline,
   lod,
   display,
+  onTruncated,
 }: Props) => {
 
   const selectedParkingId = selectedParking?.id ?? null;
@@ -371,37 +388,44 @@ export const ParkingLayer = memo(({
   // Zone mode must not reuse Supercluster's output: even at street zoom two
   // adjacent parking segments may still be represented by one cluster item,
   // which would make both geometries disappear while cluster bubbles are
-  // hidden. This filter is a plain O(n) array scan (no spatial index to
-  // rebuild), so excluding the selected parking here — to avoid drawing its
-  // zone outline twice, once here and once via SelectedGeometryLayer below —
-  // costs nothing on selection change.
+  // hidden. This is a plain O(n) scan (no spatial index to rebuild), so
+  // excluding the selected parking here — to avoid drawing its zone twice,
+  // once here and once via SelectedGeometryLayer below — costs nothing on
+  // selection change.
   //
-  // Padded like useClustering's VIEWPORT_PAD_RATIO: `viewportBounds` only
-  // updates once a pan/zoom gesture SETTLES (onRegionChangeComplete), not
-  // continuously while dragging, so a strict (unpadded) bounds check meant
-  // zone outlines near the edge would vanish mid-gesture and new ones
-  // wouldn't appear until the gesture ended — "zones disappear while I move
-  // the map". Keeping a wider ring of zones already mounted absorbs a normal
-  // pan/zoom without a visible pop. MAX_ZONE_OUTLINES below still caps the
-  // worst case, so this doesn't reopen the render-everything cost the LOD
-  // system exists to avoid.
-  const zoneParkings = useMemo(() => {
-    const latPad = (viewportBounds.north - viewportBounds.south) * ZONE_VIEWPORT_PAD_RATIO;
-    const lonPad = (viewportBounds.east  - viewportBounds.west)  * ZONE_VIEWPORT_PAD_RATIO;
-    const inView = parkings.filter(p =>
-      p.id !== selectedParkingId &&
-      p.position.latitude  >= viewportBounds.south - latPad &&
-      p.position.latitude  <= viewportBounds.north + latPad &&
-      p.position.longitude >= viewportBounds.west  - lonPad &&
-      p.position.longitude <= viewportBounds.east  + lonPad,
-    );
-    if (inView.length <= MAX_ZONE_OUTLINES) return inView;
-    // Over the cap: draw the parkings nearest the centre of the view first.
-    const cLat = (viewportBounds.north + viewportBounds.south) / 2;
-    const cLon = (viewportBounds.east + viewportBounds.west) / 2;
-    const d = (p: OsmParking) => (p.position.latitude - cLat) ** 2 + (p.position.longitude - cLon) ** 2;
-    return inView.sort((a, b) => d(a) - d(b));
-  }, [parkings, selectedParkingId, viewportBounds]);
+  // Padded (ZONE_VIEWPORT_PAD_RATIO): `viewportBounds` only updates once a
+  // pan/zoom gesture SETTLES (onRegionChangeComplete), so a strict bounds check
+  // made zones near the edge vanish mid-gesture. A shape is tested by its full
+  // extent, so a long kerb line crossing the screen is drawn even when its
+  // centre point is off-screen. Shapes and shape-less dots have their own
+  // budgets (constants/parkingLod); over budget, the strict viewport wins and
+  // the in-view remainder is reported via onTruncated.
+  const zoneSelection = useMemo((): ZoneSelection => {
+    if (!presentation.showZones) return EMPTY_ZONE_SELECTION;
+    const withShape: OsmParking[] = [];
+    const withoutShape: OsmParking[] = [];
+    for (const p of parkings) {
+      if (p.id === selectedParkingId) continue;
+      if (hasPolygonGeometry(p.polygon) || hasPolylineGeometry(p.polyline)) withShape.push(p);
+      else withoutShape.push(p);
+    }
+    const budget = zoneRenderBudget(lod);
+    // Budgeted in native overlays: "Lines" costs 2 per line side.
+    const shapeStyle = presentation.shapeStyle;
+    const shapes = selectParkingsForViewport(withShape, viewportBounds, {
+      padRatio: ZONE_VIEWPORT_PAD_RATIO,
+      budget:   budget.overlays,
+      costOf:   (parking) => zoneOverlayCost(parking, shapeStyle),
+    });
+    const dots = selectParkingsForViewport(withoutShape, viewportBounds, {
+      padRatio: ZONE_VIEWPORT_PAD_RATIO, budget: budget.dots, extentOf: pointExtent,
+    });
+    return {
+      shapes:       shapes.items,
+      dots:         dots.items,
+      hiddenInView: shapes.hiddenInView + dots.hiddenInView,
+    };
+  }, [parkings, selectedParkingId, viewportBounds, lod, presentation.showZones, presentation.shapeStyle]);
 
   // Supercluster deliberately ignores tag/geometry-only changes. Resolve each
   // individual marker from the canonical array so a refreshed fee or position
@@ -410,6 +434,42 @@ export const ParkingLayer = memo(({
     () => new Map(parkings.map(parking => [parking.id, parking])),
     [parkings],
   );
+
+  // Markers: every cluster is drawn; single parkings go through the same
+  // budgeted selection (strict viewport first) as a safety net. useClustering
+  // already keeps the total within MAX_POINT_MARKERS by clustering finer, so in
+  // practice nothing is trimmed here.
+  const markerSelection = useMemo((): MarkerSelection => {
+    if (!presentation.showMarkers) return EMPTY_MARKER_SELECTION;
+    const clusters: ClusterItem[] = [];
+    const singles: OsmParking[] = [];
+    for (const item of clusterItems) {
+      if (item.type === 'cluster') { clusters.push(item); continue; }
+      // The selected parking is not excluded from clustering's INPUT (see the
+      // comment above clusterItems) — skip it here so it isn't drawn twice;
+      // its own (larger) marker renders below.
+      if (item.data.id === selectedParkingId) continue;
+      singles.push(parkingMap.get(item.data.id) ?? item.data);
+    }
+    const picked = selectParkingsForViewport(singles, viewportBounds, {
+      padRatio: CLUSTER_VIEWPORT_PAD_RATIO,
+      budget: Math.max(0, MAX_POINT_MARKERS - clusters.length),
+      extentOf: pointExtent,
+    });
+    return { clusters, parkings: picked.items, hiddenInView: picked.hiddenInView };
+  }, [presentation.showMarkers, clusterItems, selectedParkingId, parkingMap, viewportBounds]);
+
+  // Report in-view parkings the budgets could not draw — only on change, and
+  // through a ref so an inline callback from the screen never re-fires it.
+  const hiddenInView = zoneSelection.hiddenInView + markerSelection.hiddenInView;
+  const onTruncatedRef = useRef(onTruncated);
+  useEffect(() => { onTruncatedRef.current = onTruncated; });
+  const reportedHiddenRef = useRef(0);
+  useEffect(() => {
+    if (reportedHiddenRef.current === hiddenInView) return;
+    reportedHiddenRef.current = hiddenInView;
+    onTruncatedRef.current?.(hiddenInView);
+  }, [hiddenInView]);
 
   const selectedTone: ParkingTone = selectedParking ? parkingTone(selectedParking) : 'unknown';
   const selectedBaseGeometry = selectedParking
@@ -429,74 +489,46 @@ export const ParkingLayer = memo(({
        * skipped entirely at low zoom (markers only). Uses canonical viewport
        * objects instead of cluster output, so nearby street segments cannot
        * disappear merely because their centre points were grouped. The selected
-       * zone is drawn separately below. Capped as a safety net.
+       * zone is drawn separately below. Budgeted per LOD (see zoneSelection).
        */}
-      {presentation.showZones && (() => {
-        let zoneShown = 0;
-        let fallbackShown = 0;
-        return zoneParkings.map(p => {
-          const hasGeometry = hasPolygonGeometry(p.polygon) || hasPolylineGeometry(p.polyline);
-
-          if (!hasGeometry) {
-            if (fallbackShown >= MAX_FALLBACK_DOTS) return null;
-            fallbackShown++;
-            return <ParkingDot key={`zone-dot-${p.id}`} parking={p} onPress={onPressMarker} />;
-          }
-
-          if (zoneShown >= MAX_ZONE_OUTLINES) return null;
-          zoneShown++;
-          return (
-            <ZoneOutline
-              key={`zone-${p.id}`}
-              parking={p}
-              simplified={presentation.simplifyZones}
-              shape={presentation.shapeStyle}
-              onPress={onPressMarker}
-            />
-          );
-        });
-      })()}
+      {zoneSelection.shapes.map(p => (
+        <ZoneOutline
+          key={`zone-${p.id}`}
+          parking={p}
+          simplified={presentation.simplifyZones}
+          shape={presentation.shapeStyle}
+          onPress={onPressMarker}
+        />
+      ))}
+      {zoneSelection.dots.map(p => (
+        <ParkingDot key={`zone-dot-${p.id}`} parking={p} onPress={onPressMarker} />
+      ))}
 
       {/* ── Markers / clusters (selected parking excluded — rendered below) ────
-       * Individual markers are capped as a safety net: clustering already keeps
-       * the on-screen count small, but a pathological viewport must never try to
-       * mount thousands of native custom-view markers (jank / OOM). Clusters are
-       * always rendered; individual markers beyond MAX_INDIVIDUAL_MARKERS are
-       * dropped (the user zooms in to resolve them).
+       * Clusters are always rendered. Single markers are budgeted (a native
+       * custom-view marker per parking is expensive); useClustering clusters
+       * finer rather than exceed the budget, so nothing is dropped silently.
        */}
-      {presentation.showMarkers && (() => {
-        let individualShown = 0;
-        return clusterItems.map(item => {
-          if (item.type === 'cluster') {
-            return (
-              <ClusterMarker
-                key={`${item.id}-${item.count}`}
-                item={item}
-                onPress={onPressCluster}
-              />
-            );
-          }
-          // The selected parking is no longer excluded from clustering's
-          // INPUT (see the comment above clusterItems) — skip it here instead
-          // so it isn't drawn twice; its own (larger) marker renders below.
-          if (item.data.id === selectedParkingId) return null;
-          if (individualShown >= MAX_INDIVIDUAL_MARKERS) return null;
-          individualShown++;
-          const parking = parkingMap.get(item.data.id) ?? item.data;
-          const feeKey = parkingTone(parking);
-          if (presentation.pointStyle === 'dot') {
-            return <ParkingDot key={`dot-${parking.id}`} parking={parking} onPress={onPressMarker} />;
-          }
-          return (
-            <ParkingMarker
-              key={`${parking.id}-${feeKey}`}
-              parking={parking}
-              isSelected={false}
-              onPress={onPressMarker}
-            />
-          );
-        });
-      })()}
+      {markerSelection.clusters.map(item => (
+        <ClusterMarker
+          key={`${item.id}-${item.count}`}
+          item={item}
+          onPress={onPressCluster}
+        />
+      ))}
+      {markerSelection.parkings.map(parking => {
+        if (presentation.pointStyle === 'dot') {
+          return <ParkingDot key={`dot-${parking.id}`} parking={parking} onPress={onPressMarker} />;
+        }
+        return (
+          <ParkingMarker
+            key={`${parking.id}-${parkingTone(parking)}`}
+            parking={parking}
+            isSelected={false}
+            onPress={onPressMarker}
+          />
+        );
+      })}
 
       {/* ── Selected parking — persistent overlay (Bug 2) ─────────────────────
        * Rendered from the snapshot above the active layer. The selected zone is

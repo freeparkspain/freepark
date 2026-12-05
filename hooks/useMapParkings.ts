@@ -4,7 +4,7 @@ import { Region } from 'react-native-maps';
 import { fetchParkingGeometryBatch, GeometryResult } from '../services/overpassService';
 import { defaultParkingDataProvider } from '../services/parking/parkingDataProvider';
 import { getBundledSnapshot, planSnapshotMerge, snapshotParkingsIn } from '../services/parking/bundledParkings';
-import { BBox, OsmParking } from '../types/parking';
+import { BBox, LatLng, OsmParking } from '../types/parking';
 import { deltaToZoom } from '../utils/geo';
 import { osmElementIdOf } from '../utils/parkingFee';
 import { freeParkApi } from '../services/api/freeparkApi';
@@ -15,12 +15,17 @@ import {
   MAX_MEMORY_PARKINGS,
   ParkingCacheEntry,
   ParkingCoverage,
+  EvictionCandidate,
   compactCoverage,
   coveredFraction as exactCoveredFraction,
   decodeParkingCache,
   encodeParkingCache,
   isContainedInAny as isExactlyContainedInAny,
   mergeParking,
+  osmTwinsReplacedBy,
+  planMemoryEviction,
+  restoredEntryWins,
+  pruneCoverage,
   validateParkingArray,
 } from '../services/cache/parkingCacheModel';
 
@@ -62,9 +67,23 @@ type BBox4 = { south: number; west: number; north: number; east: number };
 /** Every viewport rectangle successfully fetched from Overpass this session. */
 const fetchedCoverage: ParkingCoverage[] = [];
 
-/** Bounded, freshness-ordered parking objects keyed by OSM ID. */
+/** Bounded parking objects keyed by id (live ones capped, see enforceMemoryLimit). */
 const allParkings = new Map<string, OsmParking>();
 const parkingUpdatedAt = new Map<string, number>();
+
+/**
+ * Ids in `allParkings` whose current version came from the bundled OSM
+ * snapshot (not refreshed by live data since). They are never evicted, never
+ * counted against MAX_MEMORY_PARKINGS and never persisted: the bundle can
+ * always re-supply them. Invariant: a subset of `allParkings`' keys.
+ */
+const bundledIds = new Set<string>();
+
+/**
+ * Centre of the last viewport the map asked for. Eviction and persistence
+ * keep the parkings nearest to it — what the user is looking at.
+ */
+let viewportAnchor: LatLng | null = null;
 
 /**
  * Guards the one-time AsyncStorage load so it runs exactly once per JS
@@ -88,6 +107,10 @@ function runWhenIdle(callback: () => void): void {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+function bboxCentre(b: BBox4): LatLng {
+  return { latitude: (b.north + b.south) / 2, longitude: (b.east + b.west) / 2 };
+}
+
 function regionToBBox(r: Region): BBox4 {
   return {
     south: r.latitude  - r.latitudeDelta  / 2,
@@ -103,32 +126,58 @@ interface CacheMergeResult {
   added: number;
   changed: number;
   evicted: number;
+  /** Items of THIS batch that had to be evicted (then its area is not fully cached). */
+  evictedFromBatch: number;
 }
 
-function enforceMemoryLimit(): number {
-  if (allParkings.size <= MAX_MEMORY_PARKINGS) return 0;
-  const newestIds = Array.from(allParkings.keys())
-    .sort((a, b) => (parkingUpdatedAt.get(b) ?? 0) - (parkingUpdatedAt.get(a) ?? 0))
-    .slice(0, MAX_MEMORY_PARKINGS);
-  const keep = new Set(newestIds);
-  let evicted = 0;
-  for (const id of Array.from(allParkings.keys())) {
-    if (keep.has(id)) continue;
-    allParkings.delete(id);
-    parkingUpdatedAt.delete(id);
-    evicted++;
+function deleteCached(id: string): void {
+  allParkings.delete(id);
+  parkingUpdatedAt.delete(id);
+  bundledIds.delete(id);
+}
+
+/**
+ * Keep at most MAX_MEMORY_PARKINGS live parkings: the farthest from the
+ * current view go first, never the batch just merged (`protectedIds`), never
+ * bundled-snapshot parkings. Only coverage rectangles that contained an evicted
+ * parking are forgotten — other areas stay "loaded".
+ */
+function enforceMemoryLimit(protectedIds: ReadonlySet<string>, fallbackAnchor: LatLng | null): Set<string> {
+  if (allParkings.size - bundledIds.size <= MAX_MEMORY_PARKINGS) return new Set();
+  const candidates: EvictionCandidate[] = [];
+  for (const parking of allParkings.values()) {
+    candidates.push({
+      id: parking.id,
+      position: parking.position,
+      updatedAt: parkingUpdatedAt.get(parking.id) ?? 0,
+      bundled: bundledIds.has(parking.id),
+    });
   }
-  // Once markers are evicted, no historical rectangle can honestly promise
-  // that every parking from that response is still present in memory.
-  fetchedCoverage.length = 0;
-  return evicted;
+  const evict = planMemoryEviction(candidates, MAX_MEMORY_PARKINGS, viewportAnchor ?? fallbackAnchor, protectedIds);
+  const removedPositions: LatLng[] = [];
+  for (const id of evict) {
+    const parking = allParkings.get(id);
+    if (parking) removedPositions.push(parking.position);
+    deleteCached(id);
+  }
+  fetchedCoverage.splice(0, fetchedCoverage.length, ...pruneCoverage(fetchedCoverage, removedPositions));
+  return new Set(evict);
+}
+
+interface MergeOptions {
+  updatedAt?: number;
+  /** The items come from the bundled snapshot (re-mergeable, never evicted). */
+  bundled?: boolean;
+  /** Area the items were loaded for — eviction anchor before any viewport is known. */
+  area?: BBox4;
 }
 
 /** Upsert fresh provider data while preserving optional geometry already loaded. */
 function mergeIntoCache(
   items: OsmParking[],
-  updatedAt = Date.now(),
+  options: MergeOptions = {},
 ): CacheMergeResult {
+  const updatedAt = options.updatedAt ?? Date.now();
   let added = 0;
   let changed = 0;
   // The same physical parking can arrive from the server (uuid id + osmRef)
@@ -141,9 +190,10 @@ function mergeIntoCache(
   for (const item of items) {
     if (item.dataSource === 'backend' && item.osmRef) {
       serverOsmRefs.add(item.osmRef);
-      if (allParkings.delete(item.osmRef)) parkingUpdatedAt.delete(item.osmRef);
+      deleteCached(item.osmRef);
     }
   }
+  const batchIds = new Set<string>();
   for (const incoming of items) {
     if (incoming.dataSource !== 'backend' && serverOsmRefs.has(incoming.id)) continue;
     const parking: OsmParking = { ...incoming, fetchedAt: incoming.fetchedAt ?? updatedAt };
@@ -151,25 +201,59 @@ function mergeIntoCache(
     if (!existing) added++;
     allParkings.set(parking.id, mergeParking(existing, parking));
     parkingUpdatedAt.set(parking.id, updatedAt);
+    if (options.bundled) bundledIds.add(parking.id);
+    else bundledIds.delete(parking.id);
+    batchIds.add(parking.id);
     changed++;
   }
 
-  const evicted = enforceMemoryLimit();
-  return { added, changed, evicted };
+  const evictedIds = enforceMemoryLimit(batchIds, options.area ? bboxCentre(options.area) : null);
+  let evictedFromBatch = 0;
+  for (const id of batchIds) if (evictedIds.has(id)) evictedFromBatch++;
+  return { added, changed, evicted: evictedIds.size, evictedFromBatch };
 }
 
 function restoreCacheEntries(entries: ParkingCacheEntry[]): { restored: number; evicted: number } {
   let restored = 0;
+  const restoredIds = new Set<string>();
+  // The snapshot is only consulted when bundled items are cached (then it is
+  // already loaded) — restoring never parses the bundle by itself.
+  const snapshotGeneratedAtMs = bundledIds.size > 0 ? getBundledSnapshot()?.generatedAtMs ?? null : null;
+  // Server records hide their plain OSM twins (e.g. merged from the bundle).
+  const serverOsmRefs = new Set(osmTwinsReplacedBy(entries));
+  for (const cached of allParkings.values()) {
+    if (cached.dataSource === 'backend' && cached.osmRef) serverOsmRefs.add(cached.osmRef);
+  }
+  for (const osmId of serverOsmRefs) deleteCached(osmId);
   for (const entry of entries) {
+    if (entry.parking.dataSource !== 'backend' && serverOsmRefs.has(entry.parking.id)) continue;
     const existing = allParkings.get(entry.parking.id);
-    const existingUpdatedAt = parkingUpdatedAt.get(entry.parking.id) ?? 0;
-    if (existing && existingUpdatedAt >= entry.updatedAt) continue;
+    const state = existing
+      ? { updatedAt: parkingUpdatedAt.get(entry.parking.id) ?? 0, bundled: bundledIds.has(entry.parking.id) }
+      : null;
+    if (!restoredEntryWins(state, entry, snapshotGeneratedAtMs)) continue;
     // Restored records keep their ORIGINAL fetch time, so stale data ages honestly.
     allParkings.set(entry.parking.id, mergeParking(existing, { ...entry.parking, fetchedAt: entry.parking.fetchedAt ?? entry.updatedAt }));
     parkingUpdatedAt.set(entry.parking.id, entry.updatedAt);
+    bundledIds.delete(entry.parking.id);
+    restoredIds.add(entry.parking.id);
     restored++;
   }
-  return { restored, evicted: enforceMemoryLimit() };
+  // Data loaded during this session is newer than the restored snapshot; the
+  // restored records are the first to go if the cap is ever reached.
+  const sessionIds = new Set<string>();
+  for (const id of allParkings.keys()) if (!restoredIds.has(id)) sessionIds.add(id);
+  return { restored, evicted: enforceMemoryLimit(sessionIds, null).size };
+}
+
+/** Live parkings to persist (bundled ones ship with the app). */
+function persistableEntries(): ParkingCacheEntry[] {
+  const entries: ParkingCacheEntry[] = [];
+  for (const parking of allParkings.values()) {
+    if (bundledIds.has(parking.id)) continue;
+    entries.push({ parking, updatedAt: parkingUpdatedAt.get(parking.id) ?? Date.now() });
+  }
+  return entries;
 }
 
 // `JSON.stringify` over the whole cache (now including full zone polygon
@@ -188,11 +272,11 @@ function persistCache(): void {
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    const entries: ParkingCacheEntry[] = Array.from(allParkings.values()).map((parking) => ({
-      parking,
-      updatedAt: parkingUpdatedAt.get(parking.id) ?? Date.now(),
-    }));
-    const encoded = encodeParkingCache({ entries, coverage: [...fetchedCoverage] });
+    const encoded = encodeParkingCache(
+      { entries: persistableEntries(), coverage: [...fetchedCoverage] },
+      Date.now(),
+      viewportAnchor,
+    );
     AsyncStorage.setItem(
       STORAGE_KEY,
       encoded,
@@ -245,8 +329,20 @@ function mergeBundledArea(bbox: BBox4): BundledMerge | null {
       ...normalizeGeometryForParkingTags(existing.tags, item.polygon, item.polyline),
     });
   }
-  if (plan.add.length > 0) mergeIntoCache(plan.add.map(withNormalizedGeometry));
-  return { changed: plan.add.length + plan.fillGeometry.length, covers, generatedAtMs: snapshot.generatedAtMs };
+  // Bundled items carry the SNAPSHOT's date (not "now"), so live data — also a
+  // persisted record restored later — is always newer than them.
+  const merged = plan.add.length > 0
+    ? mergeIntoCache(plan.add.map(withNormalizedGeometry), {
+      bundled: true, area: bbox, updatedAt: snapshot.generatedAtMs,
+    })
+    : null;
+  // Count only what really changed (in API mode most snapshot items are server
+  // twins and are skipped) — no needless re-render / persist.
+  return {
+    changed: (merged?.changed ?? 0) + plan.fillGeometry.length,
+    covers,
+    generatedAtMs: snapshot.generatedAtMs,
+  };
 }
 
 function snapshotNotice(generatedAtMs: number): string {
@@ -283,9 +379,9 @@ export async function loadAreaIntoCache(bbox: BBox, signal?: AbortSignal): Promi
   if (signal?.aborted || generation !== cacheGeneration) return [];
   const validated = validateParkingArray(result.items as unknown);
   const items = validated.items.map(withNormalizedGeometry);
-  const merged = mergeIntoCache(items);
+  const merged = mergeIntoCache(items, { area: bbox });
   const preferredOrigin = !freeParkApi.configured || result.origin === 'backend';
-  if (merged.evicted === 0 && preferredOrigin && !result.truncated) recordCoverage(bbox, true);
+  if (merged.evictedFromBatch === 0 && preferredOrigin && !result.truncated) recordCoverage(bbox, true);
   persistCache();
   notifyCacheChanged();
   return items;
@@ -340,15 +436,14 @@ export const useMapParkings = () => {
       .then(raw => {
         if (generation !== cacheGeneration) return;
         const decoded = decodeParkingCache(raw);
-        const { restored, evicted } = restoreCacheEntries(decoded.snapshot.entries);
+        // Coverage first: if restoring ever has to evict, it forgets exactly
+        // the rectangles that held an evicted parking (enforceMemoryLimit).
         fetchedCoverage.splice(
           0,
           fetchedCoverage.length,
-          ...compactCoverage([
-            ...fetchedCoverage,
-            ...(evicted === 0 ? decoded.snapshot.coverage : []),
-          ]),
+          ...compactCoverage([...fetchedCoverage, ...decoded.snapshot.coverage]),
         );
+        const { restored } = restoreCacheEntries(decoded.snapshot.entries);
         if (restored > 0) {
           // Defer the initial render of persisted markers until after any
           // in-progress gesture so the first map interaction never hiccups.
@@ -361,13 +456,13 @@ export const useMapParkings = () => {
         }
 
         if (decoded.corrupt || decoded.needsRewrite) {
-          const entries: ParkingCacheEntry[] = Array.from(allParkings.values()).map((parking) => ({
-            parking,
-            updatedAt: parkingUpdatedAt.get(parking.id) ?? Date.now(),
-          }));
           return AsyncStorage.setItem(
             STORAGE_KEY,
-            encodeParkingCache({ entries, coverage: [...fetchedCoverage] }),
+            encodeParkingCache(
+              { entries: persistableEntries(), coverage: [...fetchedCoverage] },
+              Date.now(),
+              viewportAnchor,
+            ),
           );
         }
       })
@@ -390,6 +485,8 @@ export const useMapParkings = () => {
       geometryRequested.current.clear();
       allParkings.clear();
       parkingUpdatedAt.clear();
+      bundledIds.clear();
+      viewportAnchor = null;
       fetchedCoverage.length = 0;
       storageLoaded = false;
       setParkings([]);
@@ -434,6 +531,8 @@ export const useMapParkings = () => {
     if (Date.now() < cooldownUntil.current) return;
 
     const newBox = regionToBBox(region);
+    // The view the user asked for: eviction / persistence keep what is near it.
+    viewportAnchor = bboxCentre(newBox);
     // Shipped OpenStreetMap snapshot first: zones show at once, even offline.
     const bundled = mergeBundledArea(newBox);
     if (bundled && bundled.changed > 0) {
@@ -492,7 +591,7 @@ export const useMapParkings = () => {
         }
         console.log(`[useMapParkings] received ${validated.items.length} elements from API`);
 
-        const merged = mergeIntoCache(validated.items.map(withNormalizedGeometry));
+        const merged = mergeIntoCache(validated.items.map(withNormalizedGeometry), { area: newBox });
         console.log(
           `[useMapParkings] +${merged.added} new, ${merged.changed} refreshed` +
           `  |  ${allParkings.size} total in session cache`,
@@ -503,7 +602,7 @@ export const useMapParkings = () => {
         // A fallback (server down) result must not mark the area as covered:
         // the next search should try the server again.
         const preferredOrigin = !freeParkApi.configured || result.origin === 'backend';
-        if (merged.evicted === 0 && preferredOrigin && !result.truncated) {
+        if (merged.evictedFromBatch === 0 && preferredOrigin && !result.truncated) {
           recordCoverage(newBox, withGeometry);
         }
 

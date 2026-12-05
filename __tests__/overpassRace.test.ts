@@ -21,7 +21,7 @@ function installFetch(behaviours: Record<string, Behaviour>) {
       const body = { elements: [{ type: 'node', id: 1, lat: 36.72, lon: -4.42, tags: { amenity: 'parking', fee: 'no' } }] };
       const ok = () => resolve({ ok: true, status: 200, json: async () => body });
       if (behaviour === 'ok') setTimeout(ok, 5);
-      if (behaviour === 'slow-ok') setTimeout(ok, 40);
+      if (behaviour === 'slow-ok') setTimeout(ok, 400);
       if (behaviour === 'unreachable') setTimeout(() => reject(new Error('fetch failed: UnexpectedException: Could not connect to the server.')), 1);
       if (behaviour === 'http504') setTimeout(() => resolve({ ok: false, status: 504, json: async () => ({}) }), 1);
     });
