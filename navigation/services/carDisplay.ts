@@ -9,7 +9,7 @@ import {
 } from '../../types/navigation';
 import { resolveTravelBearing } from './bearing';
 import { matchToRoute, PrevMatch, RouteIndex } from './routeMatcher';
-import { reliableHeading } from './wrongWay';
+import { headingOpposes, reliableHeading } from './wrongWay';
 
 // ─── Car display decision per GPS sample (pure, framework-free) ──────────────
 // Where to draw the arrow and which way it faces. Normally: snapped onto the
@@ -59,8 +59,10 @@ export function resolveCarDisplay(input: CarDisplayInput): CarDisplayResult {
   } = input;
   const wrongWay = verdict?.wrongWay ?? false;
 
+  const heading = reliableHeading(sample, wrongWayConfig.minSpeedMps);
+
   const raw = matchToRoute(routeIndex, sample.position, prevMatch, tracking, {
-    headingDegrees: reliableHeading(sample, wrongWayConfig.minSpeedMps),
+    headingDegrees: heading,
     wrongWay:       wrongWayConfig,
     // While wrong-way, track the real (backward) progress so the matcher
     // resumes at the right place after the car turns back.
@@ -70,7 +72,12 @@ export function resolveCarDisplay(input: CarDisplayInput): CarDisplayResult {
   // Follow the real car on the FIRST opposing sample already (never slide
   // backwards facing forward), and for as long as wrong-way is confirmed. The
   // verdict only ever says "opposes" for a RELIABLE heading (≥ minSpeedMps).
-  const followReal = wrongWay || verdict?.opposesRoute === true;
+  // No verdict yet = a new route was just applied: when it starts against the
+  // driving direction (no other way to turn), the arrow and the map would face
+  // backwards until the next fix, so the heading is compared here.
+  const followReal = wrongWay || (verdict
+    ? verdict.opposesRoute === true
+    : heading !== null && headingOpposes(heading, raw.bearing, wrongWayConfig.oppositeHeadingDegrees));
 
   const match: MatchedLocation = followReal
     ? { ...raw, matchedPosition: sample.position, isSnappedToRoute: false }

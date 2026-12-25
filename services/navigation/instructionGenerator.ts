@@ -69,6 +69,10 @@ function roundaboutPhrase(exit?: number | null): string {
   return 'At the roundabout, continue';
 }
 
+/** Shown and spoken BEFORE the end ("In 200 meters, …"), so not "you have
+ *  arrived"; the arrival itself has its own message. */
+export const ARRIVE_INSTRUCTION = 'Arrive at your destination';
+
 /**
  * Build a localized (English) instruction for a maneuver.
  * Handles: depart, arrive, turn (+ all modifiers), continue/straight,
@@ -84,7 +88,7 @@ export function generateInstruction(m: ManeuverInput): string {
         : 'Start driving';
 
     case 'arrive':
-      return 'You have arrived at your destination';
+      return ARRIVE_INSTRUCTION;
 
     case 'turn': {
       const base = (m.modifier && TURN_BY_MODIFIER[m.modifier]) || 'Turn';

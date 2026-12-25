@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated } from 'react-native';
 import MapView, { Camera, Region } from 'react-native-maps';
 import { LatLng } from '../types/parking';
 import {
@@ -6,7 +7,9 @@ import {
   MapViewportLayout,
   NavigationCameraMode,
 } from '../types/navigation';
-import { NAVIGATION_CAMERA_CONFIG, CAR_TRACKING_CONFIG, NAV_FOCUS_PARKING_ZOOM } from '../constants/navigation';
+import {
+  NAVIGATION_CAMERA_CONFIG, CAR_TRACKING_CONFIG, MAP_HEADING_POLL_MS, NAV_FOCUS_PARKING_ZOOM,
+} from '../constants/navigation';
 import {
   DEFAULT_APPLE_ALTITUDE_PER_VISIBLE_METER,
   appleAltitudeCalibration,
@@ -19,6 +22,7 @@ import {
   shouldEnterFreeMode,
   shouldFocusNavigationSession,
 } from '../navigation/services/cameraLogic';
+import { nextRotationTarget } from '../navigation/services/bearing';
 import { firstSegmentBearing } from '../navigation/services/routeMatcher';
 import { isValidCoordinate } from '../navigation/services/routeValidator';
 
@@ -82,6 +86,10 @@ export interface UseNavigationCameraResult {
   /** Free mode, camera framing several points (car + nearby parkings). */
   showPoints:                 (points: LatLng[], extraBottomPadding?: number) => void;
   handleRegionChangeComplete: (isGesture?: boolean) => void;
+  /** Call on every map movement (cheap; only does work on Apple Maps). */
+  handleRegionChange:         () => void;
+  /** Heading of the map on screen (degrees, unwrapped) — Apple Maps only. */
+  mapHeading:                 Animated.Value | undefined;
 }
 
 const config = NAVIGATION_CAMERA_CONFIG;
@@ -120,7 +128,72 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
       : { center, heading, pitch, zoom }
   ), [appleMaps, mapHeight]);
 
+  // ── Map heading (Apple Maps only) ─────────────────────────────────────────
+  // Needed to draw the car arrow: Apple's markers cannot rotate with the map.
+  // Camera moves made here are followed in step (same duration); moves by hand,
+  // or by a native "fit", are read back from the map.
+  const [mapHeading] = useState(() => new Animated.Value(0));
+  const mapHeadingTargetRef = useRef(0);
+  const headingBusyUntilRef = useRef(0);
+  const headingPollAtRef = useRef(0);
+  const headingReadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const turnHeadingTo = useCallback((heading: number, durationMs: number) => {
+    if (!appleMaps) return;
+    const target = nextRotationTarget(mapHeadingTargetRef.current, heading);
+    mapHeadingTargetRef.current = target;
+    if (durationMs <= 0) {
+      mapHeading.stopAnimation();
+      mapHeading.setValue(target);
+      return;
+    }
+    headingBusyUntilRef.current = Date.now() + durationMs;
+    Animated.timing(mapHeading, { toValue: target, duration: durationMs, useNativeDriver: false }).start();
+  }, [appleMaps, mapHeading]);
+
+  /** The next move is the map's own (a native "fit"): read its heading again. */
+  const releaseHeading = useCallback(() => {
+    mapHeading.stopAnimation();
+    headingBusyUntilRef.current = 0;
+  }, [mapHeading]);
+
+  const readHeading = useCallback(() => {
+    const map = mapRef.current;
+    if (!appleMaps || !map) return;
+    const askedAt = Date.now();
+    map.getCamera()
+      .then((camera) => {
+        // A camera move started meanwhile already knows its own heading.
+        if (askedAt < headingBusyUntilRef.current || !Number.isFinite(camera.heading)) return;
+        turnHeadingTo(camera.heading, 0);
+      })
+      .catch(() => undefined);
+  }, [appleMaps, mapRef, turnHeadingTo]);
+
+  // The map settled: its heading is final, so this read must not be lost to a
+  // camera move that is still being followed — it waits for the end of it.
+  const readFinalHeading = useCallback(() => {
+    if (headingReadTimerRef.current) clearTimeout(headingReadTimerRef.current);
+    headingReadTimerRef.current = null;
+    const wait = headingBusyUntilRef.current - Date.now();
+    if (wait <= 0) { readHeading(); return; }
+    headingReadTimerRef.current = setTimeout(readHeading, wait + 1);
+  }, [readHeading]);
+
+  useEffect(() => () => {
+    if (headingReadTimerRef.current) clearTimeout(headingReadTimerRef.current);
+  }, []);
+
+  const handleRegionChange = useCallback(() => {
+    const now = Date.now();
+    if (!appleMaps || !navigationActive || now < headingBusyUntilRef.current) return;
+    if (now - headingPollAtRef.current < MAP_HEADING_POLL_MS) return;
+    headingPollAtRef.current = now;
+    readHeading();
+  }, [appleMaps, navigationActive, readHeading]);
+
   const animateTo = useCallback((center: LatLng, heading: number) => {
+    turnHeadingTo(heading, config.animationDurationMs);
     mapRef.current?.animateCamera(
       cameraFor(
         center,
@@ -130,7 +203,7 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
       ),
       { duration: config.animationDurationMs },
     );
-  }, [mapRef, cameraFor]);
+  }, [mapRef, cameraFor, turnHeadingTo]);
 
   const enterFreeMode = useCallback(() => setCameraMode('free'), []);
 
@@ -141,6 +214,7 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
     const valid = remainingCoordinates.filter(isValidCoordinate);
     if (valid.length < 2) return;
     setCameraMode('overview');
+    releaseHeading();
     mapRef.current?.fitToCoordinates(valid, {
       edgePadding: {
         top:    layout.safeAreaTop + layout.topOverlayHeight + 40,
@@ -150,20 +224,22 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
       },
       animated: true,
     });
-  }, [mapRef, layout]);
+  }, [mapRef, layout, releaseHeading]);
 
   const focusOn = useCallback((point: LatLng, zoom: number = NAV_FOCUS_PARKING_ZOOM) => {
     if (!isValidCoordinate(point)) return;
     setCameraMode('free');
     // Flat, keep the current driving direction so the map does not spin.
+    turnHeadingTo(carBearing, config.animationDurationMs);
     mapRef.current?.animateCamera(cameraFor(point, zoom, carBearing, 0), { duration: config.animationDurationMs });
-  }, [mapRef, cameraFor, carBearing]);
+  }, [mapRef, cameraFor, carBearing, turnHeadingTo]);
 
   const showPoints = useCallback((points: LatLng[], extraBottomPadding = 0) => {
     const valid = points.filter(isValidCoordinate);
     if (valid.length === 0) return;
     if (valid.length === 1) { focusOn(valid[0]); return; }
     setCameraMode('free');
+    releaseHeading();
     mapRef.current?.fitToCoordinates(valid, {
       edgePadding: {
         top:    layout.safeAreaTop + layout.topOverlayHeight + 40,
@@ -173,7 +249,7 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
       },
       animated: true,
     });
-  }, [mapRef, layout, focusOn]);
+  }, [mapRef, layout, focusOn, releaseHeading]);
 
   const recenter = useCallback(() => {
     const center = carPosition ?? routeCoordinates[0] ?? null;
@@ -248,10 +324,11 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
   // Google Maps native event explicitly identifies a user gesture.
   const handleRegionChangeComplete = useCallback((isGesture?: boolean) => {
     if (!navigationActive) return;
+    readFinalHeading();
     if (shouldEnterFreeMode(isGesture, cameraMode)) {
       setCameraMode('free');
     }
-  }, [navigationActive, cameraMode]);
+  }, [navigationActive, cameraMode, readFinalHeading]);
 
   useEffect(() => {
     if (!navigationActive) {
@@ -271,11 +348,12 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
     const wasNavigating = wasNavigatingRef.current;
     wasNavigatingRef.current = navigationActive;
     if (!wasNavigating || navigationActive || !lastCarRef.current) return;
+    turnHeadingTo(0, config.animationDurationMs);
     mapRef.current?.animateCamera(
       cameraFor(lastCarRef.current, AFTER_TRIP_ZOOM, 0, 0),
       { duration: config.animationDurationMs },
     );
-  }, [navigationActive, mapRef, cameraFor]);
+  }, [navigationActive, mapRef, cameraFor, turnHeadingTo]);
 
   // Keep a SINGLE padding for the whole navigation session (both following and
   // free) so panning — which flips following→free — doesn't change mapPadding.
@@ -298,5 +376,6 @@ export function useNavigationCamera(params: UseNavigationCameraParams): UseNavig
 
   return {
     cameraMode, mapPadding, recenter, enterFreeMode, showOverview, focusOn, showPoints, handleRegionChangeComplete,
+    handleRegionChange, mapHeading: appleMaps ? mapHeading : undefined,
   };
 }

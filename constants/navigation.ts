@@ -227,6 +227,13 @@ export const NAVIGATION_CAMERA_CONFIG: NavigationCameraConfig = {
   minimumBearingUpdateDegrees: 3,
 };
 
+/**
+ * Apple Maps markers cannot rotate (`rotation` / `flat` are Google-only), so the
+ * car arrow is turned by (car bearing − map heading) in JS. While the driver
+ * moves the map by hand its heading is read back at most this often.
+ */
+export const MAP_HEADING_POLL_MS = 120;
+
 // Zoom used to show a tapped parking during a trip (street level, like
 // tapping a place in Google Maps while navigating).
 export const NAV_FOCUS_PARKING_ZOOM = 17.5;

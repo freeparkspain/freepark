@@ -184,6 +184,9 @@ export function useNavigation(deps?: {
     engineRef.current = new NavigationEngine(newRoute, config);
     travelledRef.current = 0;
     anchorRef.current = 0;
+    // A car waiting at a light must see the new distance and turn at once: the
+    // next fix counts even if it has not moved.
+    lastAcceptedRef.current = null;
     wrongWayRef.current.reset();
     voiceRef.current.reset();
     // The published verdict belongs to the OLD route: clear it in the same

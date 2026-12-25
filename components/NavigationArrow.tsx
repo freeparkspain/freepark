@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { Animated, View, StyleSheet, Platform } from 'react-native';
 import { MarkerAnimated as RNMarkerAnimated, AnimatedRegion } from 'react-native-maps';
 
@@ -11,6 +11,13 @@ interface Props {
   coordinate: AnimatedRegion;
   /** Animated.Value of the map-relative bearing in degrees (smooth rotation). */
   rotation:   Animated.Value;
+  /**
+   * Apple Maps only: the map's current heading in degrees. Its markers ignore
+   * `rotation` / `flat` (Google Maps features), so without this the arrow always
+   * pointed to the top of the screen — on a north-up or hand-turned map the car
+   * looked like it was driving backwards. The glyph itself is turned instead.
+   */
+  mapHeading?: Animated.Value;
 }
 
 const ACCENT = '#2563EB';
@@ -18,8 +25,8 @@ const ACCENT = '#2563EB';
 // Premium top-down navigation puck drawn from Views (a vector asset — not an
 // emoji, not a system pin, no runtime download): a soft glow, a white disc with
 // a subtle accent rim, and an accent arrowhead pointing UP at rotation 0
-// (0° = north). Only the marker's single `rotation` expresses heading — no child
-// rotation — so the angle is never doubled, and it stays crisp over any basemap.
+// (0° = north). Heading is expressed ONCE: by the marker's `rotation` on Google
+// Maps, by turning the glyph on Apple Maps — never both, so it is not doubled.
 const ArrowGlyph = memo(() => (
   <View style={styles.container}>
     <View style={styles.glow} />
@@ -29,7 +36,7 @@ const ArrowGlyph = memo(() => (
   </View>
 ));
 
-function NavigationArrowBase({ coordinate, rotation }: Props) {
+function NavigationArrowBase({ coordinate, rotation, mapHeading }: Props) {
   // Android warms the raster once and then freezes it for smooth map movement.
   // The single iOS car marker stays live because Google Maps may invalidate a
   // frozen custom-marker snapshot while rebuilding overlays on repeated routes.
@@ -40,6 +47,17 @@ function NavigationArrowBase({ coordinate, rotation }: Props) {
     return () => clearTimeout(t);
   }, []);
 
+  const glyphStyle = useMemo(() => (mapHeading
+    ? {
+      transform: [{
+        rotate: Animated.subtract(rotation, mapHeading).interpolate({
+          inputRange:  [-360, 360],
+          outputRange: ['-360deg', '360deg'],
+        }),
+      }],
+    }
+    : null), [rotation, mapHeading]);
+
   const tracksViewChanges = Platform.OS === 'ios' || androidTracks;
 
   return (
@@ -47,11 +65,13 @@ function NavigationArrowBase({ coordinate, rotation }: Props) {
       coordinate={coordinate as unknown as { latitude: number; longitude: number }}
       anchor={{ x: 0.5, y: 0.5 }}
       flat
-      rotation={rotation as unknown as number}
+      rotation={mapHeading ? undefined : rotation as unknown as number}
       tracksViewChanges={tracksViewChanges}
       zIndex={100}
     >
-      <ArrowGlyph />
+      <Animated.View style={glyphStyle}>
+        <ArrowGlyph />
+      </Animated.View>
     </MarkerAnimated>
   );
 }

@@ -1,5 +1,6 @@
 import { LatLng } from '../../types/parking';
 import { NavigationError, NavigationRoute, NavigationStep } from '../../types/navigation';
+import { ARRIVE_INSTRUCTION } from './instructionGenerator';
 import { decodePolyline6 } from './polyline';
 import { sanitizeRouteCoordinates } from '../../navigation/services/routeValidator';
 import { ValhallaManeuver, ValhallaRouteResponse } from './valhallaTypes';
@@ -7,7 +8,7 @@ import { ValhallaManeuver, ValhallaRouteResponse } from './valhallaTypes';
 // ─── Valhalla JSON → domain NavigationRoute ───────────────────────────────────
 // Maneuver types are translated to the OSRM-style vocabulary the rest of the
 // app (icons, voice, engine) already understands; Valhalla's own localized
-// instruction text is used verbatim.
+// instruction text is used verbatim (except the arrival step).
 
 const MAX_ROUTE_DISTANCE_METERS = 1_500_000;
 
@@ -60,7 +61,9 @@ function stripTrailingPeriod(text: string): string {
 function toStep(maneuver: ValhallaManeuver, points: LatLng[], lengthFactor: number): NavigationStep {
   const mapped = mapValhallaManeuverType(maneuver.type);
   const index = Math.max(0, Math.min(points.length - 1, Math.floor(maneuver.begin_shape_index ?? 0)));
-  const instruction = maneuver.instruction ?? maneuver.verbal_pre_transition_instruction ?? 'Continue';
+  // Valhalla words the last step as already done ("You have arrived…").
+  const instruction = mapped.type === 'arrive' ? ARRIVE_INSTRUCTION
+    : maneuver.instruction ?? maneuver.verbal_pre_transition_instruction ?? 'Continue';
   return {
     instruction: stripTrailingPeriod(instruction),
     maneuverLocation: points[index],

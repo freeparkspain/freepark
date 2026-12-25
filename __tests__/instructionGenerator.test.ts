@@ -30,7 +30,7 @@ describe('English instruction generator', () => {
   });
 
   it('arrive', () => {
-    expect(generateInstruction({ type: 'arrive' })).toBe('You have arrived at your destination');
+    expect(generateInstruction({ type: 'arrive' })).toBe('Arrive at your destination');
   });
 
   it('end of road turning right', () => {

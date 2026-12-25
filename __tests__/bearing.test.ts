@@ -1,5 +1,6 @@
 import {
   bearingBetween,
+  nextRotationTarget,
   normalizeBearing,
   resolveTravelBearing,
   shortestBearingDelta,
@@ -20,6 +21,28 @@ describe('shortestBearingDelta', () => {
   });
   it('is negative going the other way', () => {
     expect(shortestBearingDelta(10, 350)).toBe(-20);
+  });
+});
+
+describe('nextRotationTarget', () => {
+  it('crosses north the short way', () => {
+    expect(nextRotationTarget(350, 10)).toBe(370);
+    expect(nextRotationTarget(10, 350)).toBe(-10);
+  });
+
+  it('continues from an interrupted turn instead of spinning back', () => {
+    // 350 → 370 was interrupted on the way; the next heading is 15°.
+    expect(nextRotationTarget(370, 15)).toBe(375);
+  });
+
+  it('a U-turn never needs more than half a circle', () => {
+    for (let from = -720; from <= 720; from += 37) {
+      for (let to = 0; to < 360; to += 23) {
+        const target = nextRotationTarget(from, to);
+        expect(Math.abs(target - from)).toBeLessThanOrEqual(180);
+        expect(normalizeBearing(target)).toBeCloseTo(to, 6);
+      }
+    }
   });
 });
 

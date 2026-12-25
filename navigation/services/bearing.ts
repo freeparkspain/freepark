@@ -16,6 +16,16 @@ export function shortestBearingDelta(from: number, to: number): number {
   return ((to - from + 540) % 360) - 180;
 }
 
+/**
+ * Next target for an ANIMATED rotation. `current` is the previous target and may
+ * lie outside [0, 360); the result is the value closest to it that points to
+ * `bearing`, so the animation always turns the short way — also when the
+ * previous one was interrupted half-way across north.
+ */
+export function nextRotationTarget(current: number, bearing: number): number {
+  return current + shortestBearingDelta(normalizeBearing(current), normalizeBearing(bearing));
+}
+
 /** Initial great-circle bearing from a to b (degrees, 0 = north). */
 export function bearingBetween(a: LatLng, b: LatLng): number {
   const toRad = (d: number) => (d * Math.PI) / 180;

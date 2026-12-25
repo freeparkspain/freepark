@@ -328,6 +328,27 @@ describe('round 2 regressions', () => {
     expect(src).toMatch(/allowBackward:\s*wrongWay,/);
   });
 
+  it('a new route that starts against the driving direction never turns the arrow backwards', () => {
+    // Right after a reroute the fix carries no verdict yet (see above).
+    const input = {
+      routeIndex: buildRouteIndex([east(0), east(250), east(500)]),
+      verdict: null,
+      prevMatch: null,
+      prevMatched: east(105),
+      lastStableBearing: 270,
+      tracking: CAR_TRACKING_CONFIG,
+      wrongWayConfig: WRONG_WAY_CONFIG,
+    };
+    const against = resolveCarDisplay({ ...input, sample: { ...fix(east(100, 2), 8), bearingDegrees: 270 } });
+    expect(against.followReal).toBe(true);
+    expect(against.bearing).toBeCloseTo(270, 0);
+    expect(against.wrongWay).toBe(false); // not confirmed: the line is not regrown
+    // Driving with the new route: snapped as usual.
+    const along = resolveCarDisplay({ ...input, sample: { ...fix(east(100, 2), 8), bearingDegrees: 90 } });
+    expect(along.followReal).toBe(false);
+    expect(along.bearing).toBeCloseTo(90, 0);
+  });
+
   it('first sample after a reroute: the cut starts where the arrow is, not ahead of it', () => {
     const pts = [east(0), east(250), east(500)];
     const idx = buildRouteIndex(pts);
