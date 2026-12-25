@@ -56,11 +56,11 @@ const flush = async () => {
   for (let i = 0; i < 5; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
 };
 
-function setup(plan: TripPlan | null = { position: DESTINATION, label: 'Calle Larios 5', kind: 'place' }) {
+function setup(plan: TripPlan | null = { position: DESTINATION, label: 'Calle Larios 5', kind: 'place' }, suggestionsEnabled = true) {
   let now = 1_000_000;
   let session = 1;
   const source = new FakeSource();
-  const controller = new TripParkingController(source, TRIP_PARKING_CONFIG, () => now);
+  const controller = new TripParkingController(source, { ...TRIP_PARKING_CONFIG, suggestionsEnabled }, () => now);
   const spoken: string[] = [];
   const retargets: GeoPoint[] = [];
   const arrivalMessages: string[] = [];
@@ -401,5 +401,61 @@ describe('trip assistant: where the driver is going', () => {
     expect(t.snap().destinationPosition).toEqual(DESTINATION);
     await t.controller.chooseParking({ id: 'p', name: 'P', position: north(5_900), target: north(5_900), status: 'unknown', verified: false, confidence: 0 });
     expect(t.snap().destinationPosition).toEqual(DESTINATION);
+  });
+});
+
+describe('suggestions switched off (the app default)', () => {
+  const place: TripPlan = { position: DESTINATION, label: 'Calle Larios 5', kind: 'place' };
+
+  it('the app ships with suggestions off', () => {
+    expect(TRIP_PARKING_CONFIG.suggestionsEnabled).toBe(false);
+  });
+
+  it('never searches, recommends or speaks — on the way or on arrival', async () => {
+    const t = setup(place, false);
+    t.source.free = [candidate('a', 5_900, 60)];
+    t.nav('starting');
+    for (const travelled of [0, 4_200, 5_000, 5_900]) {
+      t.nav('navigating', travelled);
+      t.advance(10_000);
+      await flush();
+      expect(t.snap()).toMatchObject({
+        suggestions: false, status: 'driving', recommendation: null, options: [], searchStartsInMeters: null, error: null,
+      });
+    }
+    t.controller.searchNow();
+    t.nav('arrived');
+    await flush();
+    expect(t.snap()).toMatchObject({ status: 'arrived_destination', recommendation: null, options: [] });
+    expect(t.source.calls).toHaveLength(0);
+    expect(t.spoken).toEqual([]);
+    // The map around the destination is still warmed up for "P Parking".
+    expect(t.source.prepared).toEqual([DESTINATION]);
+  });
+
+  it('a parking tapped by the driver still becomes the target, and the trip can go back', async () => {
+    const t = setup(place, false);
+    t.nav('navigating', 1_000);
+    const pick = candidate('tapped', 5_800, 40);
+    await t.controller.chooseParking(pick);
+    expect(t.retargets.at(-1)).toEqual(pick.target);
+    expect(t.snap()).toMatchObject({ status: 'to_parking', targetParking: { id: 'tapped' }, destinationIsParking: false });
+    await t.controller.backToDestination();
+    expect(t.retargets.at(-1)).toEqual(DESTINATION);
+    expect(t.snap().status).toBe('driving');
+  });
+
+  it('a failed re-route is reported and then clears itself', async () => {
+    const t = setup(place, false);
+    t.nav('navigating', 1_000);
+    t.failRetarget();
+    await t.controller.chooseParking(candidate('tapped', 5_800, 40));
+    expect(t.snap()).toMatchObject({ status: 'driving', error: 'Could not build a route to that parking.' });
+    t.advance(TRIP_PARKING_CONFIG.routeErrorVisibleMs - 1);
+    t.nav('navigating', 1_050);
+    expect(t.snap().error).not.toBeNull();
+    t.advance(1);
+    t.nav('navigating', 1_100);
+    expect(t.snap().error).toBeNull();
   });
 });

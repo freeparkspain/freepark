@@ -7,6 +7,7 @@ import { ParkingTone, TONE_EXPLANATIONS, TONE_ORDER, TONE_STYLES } from '../cons
 import {
   ACTION_BUTTON_HEIGHT, ACTION_BUTTON_RADIUS, MAX_FONT_SCALE_BODY, SCREEN_GUTTER,
 } from '../constants/ui';
+import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { ButtonLabel } from './ButtonLabel';
 import { AppIcon } from './AppIcon';
 
@@ -50,7 +51,7 @@ const MarkersPreview = () => (
       {(['unknown', 'likely', 'paid'] as const).map((tone) => (
         <View key={tone} style={preview.ring}>
           <View style={[preview.badge, { backgroundColor: TONE_STYLES[tone].accent }]}>
-            <Text style={preview.glyph}>{TONE_STYLES[tone].glyph}</Text>
+            <Text style={preview.glyph} allowFontScaling={false}>{TONE_STYLES[tone].glyph}</Text>
           </View>
         </View>
       ))}
@@ -70,7 +71,7 @@ const Swatch = ({ tone, display }: { tone: ParkingTone; display: MapDisplay }) =
   if (display === 'markers') {
     return (
       <View style={[preview.badge, { backgroundColor: style.accent }]}>
-        <Text style={preview.glyph}>{style.glyph}</Text>
+        <Text style={preview.glyph} allowFontScaling={false}>{style.glyph}</Text>
       </View>
     );
   }
@@ -88,23 +89,24 @@ const Swatch = ({ tone, display }: { tone: ParkingTone; display: MapDisplay }) =
 // what each colour means.
 export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
   const insets = useSafeAreaInsets();
+  const frame = useOverlayFrame(0);
   const mapDisplay = useParkingStore((s) => s.mapDisplay);
   const setMapDisplay = useParkingStore((s) => s.setMapDisplay);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close map view" />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+      <View style={[styles.sheet, frame, { paddingBottom: insets.bottom + 16 }]}>
         <View style={styles.handle} />
         <View style={styles.header}>
-          <Text style={styles.title}>Map view</Text>
+          <Text style={styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Map view</Text>
           <TouchableOpacity onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close">
             <AppIcon name="close" size={24} color="#64748B" />
           </TouchableOpacity>
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-          <Text style={styles.section}>Show parkings as</Text>
+          <Text style={styles.section} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Show parkings as</Text>
           <View style={styles.tiles}>
             {MAP_DISPLAYS.map((display) => {
               const selected = display === mapDisplay;
@@ -127,9 +129,9 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
               );
             })}
           </View>
-          <Text style={styles.hint}>{MAP_DISPLAY_HINTS[mapDisplay]}</Text>
+          <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{MAP_DISPLAY_HINTS[mapDisplay]}</Text>
 
-          <Text style={[styles.section, styles.sectionGap]}>What the colours mean</Text>
+          <Text style={[styles.section, styles.sectionGap]} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>What the colours mean</Text>
           {/* What every colour means — the same words as the details screen. */}
           {TONE_ORDER.map((tone) => {
             const { title, text, caution } = TONE_EXPLANATIONS[tone];
@@ -145,7 +147,7 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
               </View>
             );
           })}
-          <Text style={styles.note}>
+          <Text style={styles.note} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
             FreePark shows where parking exists and what the rules are — not whether a space is free right now.
           </Text>
         </ScrollView>
@@ -192,7 +194,7 @@ const preview = StyleSheet.create({
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.35)' },
   sheet: {
-    position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%',
+    position: 'absolute', bottom: 0, maxHeight: '82%',
     backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24,
     paddingHorizontal: SCREEN_GUTTER,
   },

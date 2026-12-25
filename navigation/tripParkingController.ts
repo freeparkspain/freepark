@@ -27,6 +27,8 @@ import {
 
 export type TripParkingStatus =
   | 'off'
+  /** Driving with suggestions switched off: nothing to show. */
+  | 'driving'
   /** Driving; too far from the destination to search yet. */
   | 'waiting'
   /** First search for this trip is running. */
@@ -51,6 +53,8 @@ export type RecommendationTier =
   | 'requested';
 
 export interface TripSnapshot {
+  /** Automatic suggestions are on (config.suggestionsEnabled). */
+  suggestions:          boolean;
   status:               TripParkingStatus;
   /** Where the driver ultimately wants to go. */
   destinationLabel:     string;
@@ -113,7 +117,7 @@ export interface TripNavigationUpdate {
 }
 
 const OFF: TripSnapshot = {
-  status: 'off', destinationLabel: '', destinationIsParking: false, destinationPosition: null, recommendation: null, tier: null, why: [], targetParking: null,
+  suggestions: false, status: 'off', destinationLabel: '', destinationIsParking: false, destinationPosition: null, recommendation: null, tier: null, why: [], targetParking: null,
   targetWalkMeters: null, searchStartsInMeters: null, refreshing: false, alternatives: 0, options: [], notice: null, error: null,
 };
 
@@ -174,6 +178,8 @@ export class TripParkingController {
   private queried = false;
   private notice: string | null = null;
   private error: string | null = null;
+  /** When a failed re-route was reported (it clears itself), else null. */
+  private routeErrorAtMs: number | null = null;
   private poolKind: 'free' | 'paid_fallback' | 'requested' = 'free';
   private sessionRevision = -1;
   private active = false;
@@ -227,6 +233,7 @@ export class TripParkingController {
     if (this.arrival === 'parking') return 'arrived_parking';
     if (this.arrival === 'destination') return 'arrived_destination';
     if (this.target.kind === 'parking') return 'to_parking';
+    if (!this.config.suggestionsEnabled) return 'driving';
     switch (this.advisor.phase) {
       case 'recommending': return 'ready';
       case 'waiting':      return this.inFlight ? 'searching' : 'waiting';
@@ -283,6 +290,7 @@ export class TripParkingController {
       const targetParking = this.target.kind === 'parking' ? this.target.parking : null;
       const remaining = this.lastProgress?.remainingDistanceMeters ?? null;
       next = {
+        suggestions: this.config.suggestionsEnabled,
         status,
         destinationLabel: this.destinationLabel(),
         destinationIsParking: this.plan?.kind === 'parking',
@@ -378,6 +386,13 @@ export class TripParkingController {
       routeRevision: update.routeRevision,
     };
     this.lastProgress = progress;
+    if (this.routeErrorAtMs !== null && progress.nowMs - this.routeErrorAtMs >= this.config.routeErrorVisibleMs) {
+      this.clearRouteError();
+    }
+    if (!this.config.suggestionsEnabled) {
+      this.publish();
+      return;
+    }
     this.speak(this.advisor.update(progress));
     // Search while heading to the destination — and, silently, while heading to
     // a parking the driver picked on the map (alternatives in case it is full).
@@ -463,7 +478,7 @@ export class TripParkingController {
   /** Search right away (on arrival, or after "nothing found"). */
   searchNow(): void {
     const at = this.progressNow();
-    if (!at || this.inFlight) return;
+    if (!at || this.inFlight || !this.config.suggestionsEnabled) return;
     this.advisor.requestRefresh();
     void this.query(at);
   }
@@ -510,6 +525,12 @@ export class TripParkingController {
     return this.lastProgress ? { ...this.lastProgress, nowMs: this.clock() } : null;
   }
 
+  private clearRouteError(): void {
+    if (this.routeErrorAtMs === null) return;
+    this.routeErrorAtMs = null;
+    this.error = null;
+  }
+
   private startNewTrip(sessionDestination: GeoPoint | null): void {
     this.cancelQuery();
     this.prepareAbort?.abort();
@@ -518,6 +539,7 @@ export class TripParkingController {
     this.parkings.clear();
     this.notice = null;
     this.error = null;
+    this.routeErrorAtMs = null;
     this.queried = false;
     this.poolKind = 'free';
     this.lastProgress = null;
@@ -595,6 +617,7 @@ export class TripParkingController {
 
   private async driveTo(parking: TripCandidate, advisor: TripParkingAdvisor, announcement: string | null): Promise<void> {
     const previousTarget = this.target;
+    this.clearRouteError();
     this.target = { kind: 'parking', parking };
     this.cancelQuery();
     this.port?.setArrivalMessage(ARRIVED_PARKING);
@@ -608,6 +631,7 @@ export class TripParkingController {
       this.target = previousTarget;
       this.port?.setArrivalMessage(previousTarget.kind === 'parking' ? ARRIVED_PARKING : ARRIVED_DESTINATION);
       this.error = 'Could not build a route to that parking.';
+      this.routeErrorAtMs = this.clock();
       this.publish();
     }
   }
@@ -685,6 +709,7 @@ export class TripParkingController {
       this.queried = true;
       this.notice = notice;
       this.error = null;
+      this.routeErrorAtMs = null;
       const ingested = advisor.ingest(candidates, { ...at, nowMs: this.clock() });
       if (this.target.kind === 'destination' && this.arrival === null) this.speak(ingested);
     } catch (error) {
@@ -692,6 +717,7 @@ export class TripParkingController {
       // A time-boxed query that we aborted ourselves is a timeout, not a cancel.
       if (isAbortError(error) && this.abort !== controller) return;
       this.queried = true;
+      this.routeErrorAtMs = null;
       this.error = isAbortError(error) ? 'Parking search timed out.' : describeApiError(error);
       const ingested = advisor.ingest([], { ...at, nowMs: this.clock() });
       if (this.target.kind === 'destination' && this.arrival === null) this.speak(ingested);

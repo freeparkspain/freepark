@@ -2,9 +2,8 @@
 
 FreePark finds parking in Málaga and tells you **how sure it is that it's
 free** — at the time you will actually arrive, for as long as you need to stay.
-It routes you there with a self-hosted routing engine and, during a trip,
-suggests free parking near your destination and along the way, with voice
-prompts.
+It routes you there with a self-hosted routing engine and turn-by-turn voice
+guidance; parkings around you are one tap away during the trip.
 
 * React Native / Expo app (`/`), TypeScript strict.
 * API in `backend/`: Node + Fastify + PostgreSQL/PostGIS, scheduled imports.
@@ -40,7 +39,7 @@ prompts.
   to, newest first, with their kind and age. Tap one to go back to it; × removes
   one, **Clear history** removes all. Stored on the phone only (never sent
   anywhere) and without any fee status, so an old "free" is never shown.
-* **Hours, rules & sources** (link in the parking's sheet, next to "Check the
+* **Hours & rules** (link in the parking's sheet, next to "Check the
   signs on site"): the answer to "Can I park here for free?", when it is paid,
   how sure the data is, how recent it is, where it comes from, its history and
   "Report a mistake".
@@ -51,26 +50,21 @@ prompts.
   banner) shows **parking near you** at any time: the map frames the car and
   the closest parkings (free first, ahead of the car first) with a list.
   Tapping a parking moves the camera to it with a card — **Drive here** or
-  close — like tapping a place in Google Maps while navigating. The trip card
-  also lists **Other parkings nearby** as one-tap chips.
+  close — like tapping a place in Google Maps while navigating.
 
 ## A trip with FreePark
 
 1. Search an address (or long-press the map, or tap a parking) → **Start trip**.
 2. FreePark builds the route, follows your GPS and keeps the screen on.
-3. ~2 km before arrival it looks for parking near your destination and along
-   the way, and shows **one** recommendation with why it was chosen (drive
-   time, walk, how reliable the "free" information is). It says it out loud
-   once.
-4. **Drive here** re-routes you; **Next parking** if it's full, or
-   tap any other parking (a chip in the card or a zone on the map);
-   **Back to destination** if you change your mind.
-5. On arrival: **End trip** — or, at the destination itself, the nearest
-   suitable parking is offered.
+3. The app does not suggest parkings by itself. Tap **P Parking** or any parking
+   on the map when you need one; **Drive here** re-routes you, **Back to
+   destination** if you change your mind.
+4. On arrival: **End trip**, **Remember where I parked**, or open the list of
+   parkings nearby.
 
-If no verified free parking is known, the app says so and offers an unverified
-one (clearly marked) or the closest known paid parking. Navigation runs in the
-foreground only.
+Automatic suggestions (one recommended parking near the destination, with
+voice) still exist behind one switch, `suggestionsEnabled` in
+`constants/tripParking.ts`. Navigation runs in the foreground only.
 
 ## Fee statuses
 

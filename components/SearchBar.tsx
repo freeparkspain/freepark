@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Keyboard,
+  ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
@@ -33,6 +34,8 @@ interface SearchBarProps {
   onRecentSelect?: (place: RecentPlace) => void;
   /** Tallest the dropdowns may be (space between this row and the keyboard). */
   dropdownMaxHeight?: number;
+  /** Dropdowns span the whole header row, not just the field. */
+  dropdownWidth?: number;
 }
 
 // Icons in the field stay small; their touch area reaches 44 pt.
@@ -47,6 +50,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   onClear,
   onRecentSelect,
   dropdownMaxHeight,
+  dropdownWidth,
 }) => {
   const [query, setQuery] = useState("");
   // The Recent list shows while the field is focused and empty (Google Maps).
@@ -243,7 +247,12 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       )}
 
       {results.length > 0 && (
-        <View className="bg-white mt-1 rounded-2xl shadow-md overflow-hidden">
+        <ScrollView
+          className="bg-white mt-1 rounded-2xl shadow-md"
+          style={{ maxHeight: dropdownMaxHeight, width: dropdownWidth, flexGrow: 0 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           {results.map((item, index) => (
             <TouchableOpacity
               key={item.key}
@@ -257,17 +266,19 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               </Text>
             </TouchableOpacity>
           ))}
-        </View>
+        </ScrollView>
       )}
 
       {focused && onRecentSelect && query.trim() === "" && results.length === 0 && (
-        <RecentPlacesList
-          places={recentPlaces}
-          maxHeight={dropdownMaxHeight}
-          onSelect={handleRecentSelect}
-          onRemove={removeRecentPlace}
-          onClear={clearRecentPlaces}
-        />
+        <View style={{ width: dropdownWidth }}>
+          <RecentPlacesList
+            places={recentPlaces}
+            maxHeight={dropdownMaxHeight}
+            onSelect={handleRecentSelect}
+            onRemove={removeRecentPlace}
+            onClear={clearRecentPlaces}
+          />
+        </View>
       )}
     </View>
   );

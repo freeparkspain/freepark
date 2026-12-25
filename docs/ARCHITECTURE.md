@@ -124,7 +124,8 @@ Rules worth knowing:
   (badges/clusters at every zoom; the selected parking's zone is still
   highlighted up close). Marker mode skips shape downloads.
 * Colours (`constants/feeTheme.ts`): green free (dark = verified), purple
-  conditional, orange paid, amber disputed, and the plain parking **blue for
+  conditional, orange paid, amber disputed, magenta "customers only"
+  (`toneForInfo`), and the plain parking **blue for
   "fee unknown"** — never the free colour, and the label always says so.
 * The **Type** filter (street / car parks / garages, `hiddenKinds`) applies to
   the map, the nearby list and the in-trip map; the last visible type cannot
@@ -152,12 +153,28 @@ Rules worth knowing:
   `RECENT_PLACES_MAX`, one entry per place (same parking id, or within
   `RECENT_DEDUPE_METERS`; two different parkings are never merged). Local
   only; never holds a fee status.
-* The parking sheet's "Hours, rules & sources" row opens
-  `ParkingDetailsScreen`: answer card → sign warning → when it is paid → how
-  sure → how recent → sources → changes over time → report a mistake.
+* The parking sheet's "Hours & rules" row opens `ParkingDetailsScreen`: answer
+  card → sign warning → when it is paid → one closed row "Where this
+  information comes from" (how sure, how recent, sources, changes over time) →
+  report a mistake.
+* **What is on the map**: every parking an ordinary driver may use. Customer
+  car parks (`access=customers`) are shown, always labelled "Customers only"
+  (`verdictLine`), never match the free or "free at times" filter and are never suggested during
+  a trip; private / permit / residents-only ones stay hidden
+  (`isRestrictedParking`). Garages mapped only by an entrance are added when
+  the entrance is evidently public (`shared/osm/entrances.ts`, used by the app
+  and the importer).
+* An Overpass answer with a runtime-error `remark` (HTTP 200, empty list) is a
+  failed request (`overpassRuntimeError`), never "no parking here".
+* Between zoom `AUTO_STORED_MIN_ZOOM` and `AUTO_SEARCH_MIN_ZOOM` the bundled
+  parkings appear by themselves (`showStoredForRegion`, no request).
 * `NearbyParkingList` (driving only, the **P** button) ranks parkings by
   distance plus a status penalty (`NEARBY_TONE_PENALTY_M`), so free ones come
   first without hiding a much closer unknown one. **Drive** = drive there.
+* Cards, sheets and bars over the map take their sides from `useOverlayFrame`
+  (`utils/layout.ts`): edge to edge on phones, centred at `MAX_OVERLAY_WIDTH`
+  on tablets / landscape, clear of the notch. The navigation banner and trip
+  bar report their real height, so controls never overlap them.
 * Text never leaves its control: button / pill labels use
   `components/ButtonLabel.tsx` (one line, ellipsis, Dynamic Type capped at
   `MAX_FONT_SCALE_CONTROL`, optional shrink-to-fit), controls use `minHeight`
@@ -176,13 +193,24 @@ Rules worth knowing:
 * **Apple Maps (Expo Go on iOS)** ignores a camera `zoom`; `useNavigationCamera`
   sends the equivalent `altitude` (`appleAltitudeForZoom`), calibrated from
   the flat browsing map (`calibrateAppleMapsCamera`), so the navigator zooms
-  like on Google Maps.
+  like on Google Maps. Its markers also ignore `rotation`, `flat` and
+  `anchor`: `NavigationArrow` turns its own glyph by car heading − map heading
+  (`camera.mapHeading`), and pins use `centerOffset`.
 * "Remember where I parked" (`parkedCar` in the store: one point, on the
   device only, deletable) — saved from the arrival card, shown with
   `ParkedCarMarker` and a button while browsing.
 All map-UX thresholds live in `constants/mapUx.ts`.
 
 ## Trip flow (the driver assistant)
+
+**Automatic suggestions are switched off** (`suggestionsEnabled: false` in
+`constants/tripParking.ts`, owner's request 2026-12): no search, card, pin or
+voice about parkings on the way. The state is `driving` (nothing drawn); the
+driver opens **P · Parking** or taps a parking. Still shown: a compact
+"Back to destination" card after re-routing to a tapped parking, and the
+arrival card (check the signs, remember where I parked, end trip, other
+parkings on demand). The rest of this section describes the assistant when the
+switch is `true`.
 
 One tap on **Start trip** in the destination sheet: route (Valhalla/OSRM) →
 foreground GPS (permission requested, "Open Settings" offered if denied/off) →

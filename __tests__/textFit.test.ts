@@ -45,6 +45,35 @@ describe('text fits its controls', () => {
   });
 });
 
+describe('layout adapts to phones and tablets', () => {
+  it('cards over the map share one centred frame instead of fixed sides', () => {
+    for (const file of [
+      'components/RouteBottomSheet.tsx', 'components/ParkingFocusCard.tsx', 'components/ParkingRecommendationCard.tsx',
+      'components/MapViewSheet.tsx', 'components/NavigationPanel.tsx', 'screens/MapScreen.tsx',
+    ]) {
+      expect(read(file)).toContain('useOverlayFrame(');
+    }
+  });
+
+  it('nothing reads the screen size once at start-up (rotation, split view)', () => {
+    for (const file of ['components/GeometryLoadingBar.tsx', 'screens/MapScreen.tsx', 'components/RouteBottomSheet.tsx']) {
+      expect(read(file)).not.toContain('Dimensions.get(');
+    }
+  });
+
+  it('text on fixed-size surfaces caps Dynamic Type', () => {
+    // Every <Text> in these files must state how far it may grow.
+    for (const file of [
+      'components/NavigationPanel.tsx', 'components/MapViewSheet.tsx', 'components/VoiceSettingsButton.tsx',
+      'components/ParkingFocusCard.tsx', 'components/NearbyParkingList.tsx',
+    ]) {
+      const tags = read(file).match(/<Text(?=[\s>])[\s\S]*?>(?=[^=])/g) ?? [];
+      expect(tags.length).toBeGreaterThan(0);
+      expect(tags.filter((tag) => !/maxFontSizeMultiplier|allowFontScaling=\{false\}/.test(tag))).toEqual([]);
+    }
+  });
+});
+
 describe('browsing map without the automatic parking strip', () => {
   it('the strip and its dead components are gone; the driving list stays', () => {
     const src = read('screens/MapScreen.tsx');

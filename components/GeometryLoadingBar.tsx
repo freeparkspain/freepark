@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Dimensions, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 interface Props {
   visible: boolean;
@@ -7,26 +7,28 @@ interface Props {
   top?:    number;
 }
 
-const SCREEN_W = Dimensions.get('window').width;
-const BAR_W    = Math.round(SCREEN_W * 0.45); // sliding segment is 45 % of screen
+// The sliding segment takes this share of the screen width.
+const BAR_WIDTH_RATIO = 0.45;
 
 export const GeometryLoadingBar: React.FC<Props> = ({ visible, top = 0 }) => {
-  const translateX  = useRef(new Animated.Value(-BAR_W)).current;
+  const { width: screenWidth } = useWindowDimensions(); // follows rotation and split view
+  const barWidth    = Math.round(screenWidth * BAR_WIDTH_RATIO);
+  const [translateX] = useState(() => new Animated.Value(-barWidth));
   const animLoopRef = useRef<Animated.CompositeAnimation | null>(null);
 
   useEffect(() => {
     if (!visible) {
       animLoopRef.current?.stop();
-      translateX.setValue(-BAR_W);
+      translateX.setValue(-barWidth);
       return;
     }
 
     // Always start from the left edge so the bar appears immediately
-    translateX.setValue(-BAR_W);
+    translateX.setValue(-barWidth);
 
     animLoopRef.current = Animated.loop(
       Animated.timing(translateX, {
-        toValue:         SCREEN_W + BAR_W,
+        toValue:         screenWidth + barWidth,
         duration:        1_200,
         useNativeDriver: true,
       }),
@@ -34,7 +36,7 @@ export const GeometryLoadingBar: React.FC<Props> = ({ visible, top = 0 }) => {
     animLoopRef.current.start();
 
     return () => animLoopRef.current?.stop();
-  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, translateX, screenWidth, barWidth]);
 
   if (!visible) return null;
 
@@ -42,7 +44,7 @@ export const GeometryLoadingBar: React.FC<Props> = ({ visible, top = 0 }) => {
     // pointerEvents="none" so the bar never intercepts map touches
     <View style={[styles.track, { top }]} pointerEvents="none">
       <Animated.View
-        style={[styles.bar, { transform: [{ translateX }] }]}
+        style={[styles.bar, { width: barWidth, transform: [{ translateX }] }]}
       />
     </View>
   );
@@ -64,7 +66,6 @@ const styles = StyleSheet.create({
     left:            0,
     top:             0,
     height:          3,
-    width:           BAR_W,
     backgroundColor: '#007AFF',
     borderRadius:    1.5,
   },

@@ -1,6 +1,12 @@
 // ─── Trip parking recommendations — tuning (no magic numbers elsewhere) ──────
 
 export interface TripParkingConfig {
+  /**
+   * Suggest parkings by itself during a trip (cards, a pin, voice). Switched
+   * OFF on the owner's request (2026-12): the driver opens "P Parking" or taps
+   * a parking on the map instead. `true` brings the whole assistant back.
+   */
+  suggestionsEnabled:          boolean;
   /** Start looking for parking when this close to the destination (along the route)… */
   searchStartRemainingMeters:  number;
   /** …or this many seconds away, whichever comes first. */
@@ -30,9 +36,12 @@ export interface TripParkingConfig {
   queryTimeoutMs:              number;
   /** Max points of the remaining route sent to the server. */
   maxRoutePoints:              number;
+  /** "Could not build a route to that parking" stays on screen this long. */
+  routeErrorVisibleMs:         number;
 }
 
 export const TRIP_PARKING_CONFIG: TripParkingConfig = {
+  suggestionsEnabled:          false,
   searchStartRemainingMeters:  2_000,
   searchStartRemainingSeconds: 300,
   requeryIntervalMs:           90_000,
@@ -48,6 +57,7 @@ export const TRIP_PARKING_CONFIG: TripParkingConfig = {
   maxCandidates:               12,
   queryTimeoutMs:              12_000,
   maxRoutePoints:              400,
+  routeErrorVisibleMs:         10_000,
 };
 
 /** GPS health thresholds during navigation (see navigation/gpsHealth.ts). */

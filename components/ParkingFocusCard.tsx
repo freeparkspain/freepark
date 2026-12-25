@@ -4,8 +4,8 @@ import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
 import { formatDistanceEn } from '../navigation/format';
 import {
   ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS, MAX_FONT_SCALE_BODY,
-  SCREEN_GUTTER,
 } from '../constants/ui';
+import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { AppIcon } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 
@@ -35,6 +35,7 @@ export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
   onHeightChange,
 }) => {
   useEffect(() => () => onHeightChange?.(0), [onHeightChange]);
+  const frame = useOverlayFrame();
   const style = TONE_STYLES[tone];
   const facts = [
     distanceFromCar !== null ? `${formatDistanceEn(distanceFromCar)} from you` : null,
@@ -42,12 +43,12 @@ export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
   ].filter(Boolean).join(' · ');
   return (
     <View
-      style={[styles.card, { bottom }]}
+      style={[styles.card, frame, { bottom }]}
       onLayout={onHeightChange ? (event: LayoutChangeEvent) => onHeightChange(event.nativeEvent.layout.height) : undefined}
     >
       <View style={styles.header}>
         <View style={[styles.badge, { backgroundColor: style.accent }]}>
-          <Text style={styles.badgeGlyph}>{style.glyph}</Text>
+          <Text style={styles.badgeGlyph} allowFontScaling={false}>{style.glyph}</Text>
         </View>
         <View style={styles.headerText}>
           <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{name}</Text>
@@ -80,7 +81,7 @@ export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
 
 const styles = StyleSheet.create({
   card: {
-    position: 'absolute', left: SCREEN_GUTTER, right: SCREEN_GUTTER, zIndex: 9_999,
+    position: 'absolute', zIndex: 9_999,
     backgroundColor: '#FFFFFF', borderRadius: 18, paddingHorizontal: 16, paddingVertical: 12, gap: 6,
     shadowColor: '#0F172A', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 10, elevation: 11,
   },

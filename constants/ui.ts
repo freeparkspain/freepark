@@ -5,6 +5,12 @@
 
 /** Side margin of everything floating over the map. */
 export const SCREEN_GUTTER = 16;
+/** Widest a card, sheet or bar over the map gets (tablets, landscape). */
+export const MAX_OVERLAY_WIDTH = 560;
+/** Widest a column of text gets on a full screen (parking details). */
+export const MAX_READING_WIDTH = 680;
+/** Tallest a bottom sheet gets, as a share of the screen; then it scrolls. */
+export const SHEET_MAX_HEIGHT_RATIO = 0.75;
 /** Gap between neighbouring floating controls. */
 export const CONTROL_GAP = 10;
 

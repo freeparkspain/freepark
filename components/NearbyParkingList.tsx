@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, LayoutChangeEvent, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { OsmParking } from '../types/parking';
 import type { NearbyParkingItem } from '../utils/nearbyParkings';
 import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
@@ -28,16 +28,19 @@ interface NearbyParkingListProps {
   onLegendPress?: () => void;
   /** Shows a close button (used while driving). */
   onClose?:   () => void;
+  /** Reports the list's real height (it grows with the system font size). */
+  onHeightChange?: (height: number) => void;
   /** Shown instead of nothing when there is no parking to list. */
   emptyText?: string;
 }
 
-// The cards have a fixed height (the map keeps NEARBY_LIST_HEIGHT clear above
-// the trip bar), so their text may grow less with Dynamic Type than elsewhere.
+// The cards stay compact while driving, so their text may grow less with
+// Dynamic Type than elsewhere.
 const CARD_MAX_FONT_SCALE = 1.15;
 // Narrower screens show the legend as dots only (+ info icon), no words.
 const LEGEND_WORDS_MIN_WIDTH = 400;
 const CLOSE_HIT_SLOP = 10;
+const LEGEND_HIT_SLOP = 12;
 
 // Mini legend words (free + unverified free share the green family).
 const LEGEND_WORDS: Record<ParkingTone, string> = {
@@ -47,6 +50,7 @@ const LEGEND_WORDS: Record<ParkingTone, string> = {
   paid: 'Paid',
   unknown: 'Fee unknown',
   review: 'Disputed',
+  customers: 'Customers only',
 };
 
 
@@ -70,11 +74,11 @@ const Card = memo(({ item, goLabel, onSelect, onGo }: CardProps) => {
       activeOpacity={0.85}
       onPress={() => onSelect(item.parking)}
       accessibilityRole="button"
-      accessibilityLabel={`${item.name}, ${formatDistanceEn(item.distanceMeters)}, ${tone.label}. Show on map`}
+      accessibilityLabel={`${item.name}, ${formatDistanceEn(item.distanceMeters)}, ${tone.label}, ${item.verdict}. Show on map`}
     >
       <View style={styles.row}>
         <View style={[styles.badge, { backgroundColor: tone.accent }]}>
-          <Text style={styles.badgeGlyph}>{tone.glyph}</Text>
+          <Text style={styles.badgeGlyph} allowFontScaling={false}>{tone.glyph}</Text>
         </View>
         <View style={styles.textCol}>
           <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>{item.name}</Text>
@@ -88,7 +92,7 @@ const Card = memo(({ item, goLabel, onSelect, onGo }: CardProps) => {
           <Text style={[styles.status, { color: tone.badgeText }]} numberOfLines={1} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
             {tone.label}
           </Text>
-          <Text style={styles.verdict} numberOfLines={1} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>{item.verdict}</Text>
+          <Text style={styles.verdict} numberOfLines={2} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>{item.verdict}</Text>
         </View>
         <TouchableOpacity
           style={styles.goButton}
@@ -107,7 +111,7 @@ const Card = memo(({ item, goLabel, onSelect, onGo }: CardProps) => {
 Card.displayName = 'NearbyParkingCard';
 
 export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
-  items, title, loading, bottom, onSelect, onGo, goLabel = 'Go', legend, onLegendPress, onClose, emptyText,
+  items, title, loading, bottom, onSelect, onGo, goLabel = 'Go', legend, onLegendPress, onClose, onHeightChange, emptyText,
 }) => {
   const { width: windowWidth } = useWindowDimensions();
   const showLegendWords = windowWidth >= LEGEND_WORDS_MIN_WIDTH;
@@ -131,7 +135,11 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
     );
   }
   return (
-    <View style={[styles.container, { bottom }]} pointerEvents="box-none">
+    <View
+      style={[styles.container, { bottom }]}
+      pointerEvents="box-none"
+      onLayout={onHeightChange ? (event: LayoutChangeEvent) => onHeightChange(event.nativeEvent.layout.height) : undefined}
+    >
       <View style={styles.headerRow} pointerEvents="box-none">
         <Text style={styles.heading} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {title} · {items.length}
@@ -142,6 +150,7 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
             style={styles.legend}
             onPress={onLegendPress}
             disabled={!onLegendPress}
+            hitSlop={LEGEND_HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel="What the colours mean"
           >
@@ -168,6 +177,7 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
       </View>
       <FlatList
         horizontal
+        style={styles.list}
         data={items}
         keyExtractor={(item) => item.parking.id}
         renderItem={({ item }) => <Card item={item} goLabel={goLabel} onSelect={onSelect} onGo={onGo} />}
@@ -180,7 +190,7 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: { position: 'absolute', left: 0, right: 0, height: NEARBY_LIST_HEIGHT, zIndex: 60 },
+  container: { position: 'absolute', left: 0, right: 0, minHeight: NEARBY_LIST_HEIGHT, zIndex: 60 },
   headerRow: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     marginHorizontal: SCREEN_GUTTER, marginBottom: 6,
@@ -201,6 +211,7 @@ const styles = StyleSheet.create({
     width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.95)',
     alignItems: 'center', justifyContent: 'center',
   },
+  list: { flexGrow: 0 },
   listContent: { paddingHorizontal: SCREEN_GUTTER, gap: CONTROL_GAP },
   card: {
     width: 236, backgroundColor: '#FFFFFF', borderRadius: 16,
@@ -217,7 +228,7 @@ const styles = StyleSheet.create({
   verdict: { fontSize: 12, color: '#334155', marginTop: 1 },
   goButton: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
-    backgroundColor: '#007AFF', borderRadius: SMALL_BUTTON_RADIUS, paddingHorizontal: 12, height: SMALL_BUTTON_HEIGHT,
+    backgroundColor: '#007AFF', borderRadius: SMALL_BUTTON_RADIUS, paddingHorizontal: 12, minHeight: SMALL_BUTTON_HEIGHT,
   },
   goText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   pill: {

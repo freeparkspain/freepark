@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Switch, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useParkingStore } from '../store/useParkingStore';
 import { AppIcon } from './AppIcon';
-import { ROUND_BUTTON_ICON_SIZE, ROUND_BUTTON_SIZE, SCREEN_GUTTER } from '../constants/ui';
+import { TRIP_PARKING_CONFIG } from '../constants/tripParking';
+import { MAX_FONT_SCALE_BODY, ROUND_BUTTON_ICON_SIZE, ROUND_BUTTON_SIZE, SCREEN_GUTTER } from '../constants/ui';
+
+const PANEL_MAX_WIDTH = 270;
 
 interface Props {
   bottom: number;
@@ -12,6 +15,7 @@ interface Props {
 // silences the current trip). Shown while browsing — not while driving.
 export const VoiceSettingsButton: React.FC<Props> = ({ bottom }) => {
   const [open, setOpen] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
   const voiceEnabled = useParkingStore((s) => s.voiceEnabled);
   const setVoiceEnabled = useParkingStore((s) => s.setVoiceEnabled);
   const parkingVoiceEnabled = useParkingStore((s) => s.parkingVoiceEnabled);
@@ -20,18 +24,20 @@ export const VoiceSettingsButton: React.FC<Props> = ({ bottom }) => {
   return (
     <View style={[styles.container, { bottom }]} pointerEvents="box-none">
       {open && (
-        <View style={styles.panel}>
+        <View style={[styles.panel, { width: Math.min(PANEL_MAX_WIDTH, windowWidth - 2 * SCREEN_GUTTER) }]}>
           <View style={styles.row}>
             <View style={styles.rowText}>
-              <Text style={styles.label}>Voice guidance</Text>
-              <Text style={styles.hint}>Turn-by-turn and trip events</Text>
+              <Text style={styles.label} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Voice guidance</Text>
+              <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Turn-by-turn and trip events</Text>
             </View>
             <Switch value={voiceEnabled} onValueChange={setVoiceEnabled} accessibilityLabel="Voice guidance" />
           </View>
-          <View style={styles.row}>
+          {TRIP_PARKING_CONFIG.suggestionsEnabled && <View style={styles.row}>
             <View style={styles.rowText}>
-              <Text style={[styles.label, !voiceEnabled && styles.disabled]}>Parking announcements</Text>
-              <Text style={styles.hint}>&quot;Free parking found…&quot; while driving</Text>
+              <Text style={[styles.label, !voiceEnabled && styles.disabled]} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                Parking announcements
+              </Text>
+              <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>&quot;Free parking found…&quot; while driving</Text>
             </View>
             <Switch
               value={parkingVoiceEnabled && voiceEnabled}
@@ -39,7 +45,7 @@ export const VoiceSettingsButton: React.FC<Props> = ({ bottom }) => {
               onValueChange={setParkingVoiceEnabled}
               accessibilityLabel="Spoken parking suggestions"
             />
-          </View>
+          </View>}
         </View>
       )}
       <TouchableOpacity
@@ -62,7 +68,7 @@ const styles = StyleSheet.create({
     elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 4, shadowOffset: { width: 0, height: 2 },
   },
   panel: {
-    width: 270, marginBottom: 10, padding: 12, borderRadius: 16, backgroundColor: 'white',
+    marginBottom: 10, padding: 12, borderRadius: 16, backgroundColor: 'white',
     elevation: 8, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
   },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6 },

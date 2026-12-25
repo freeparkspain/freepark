@@ -1,4 +1,4 @@
-// ─── Plain-language text for the "Hours, rules & sources" screen (pure) ──────
+// ─── Plain-language text for the "Hours & rules" screen (pure) ──────
 import { isFeeStatus } from '../shared/parking/model';
 import { TONE_STYLES, toneForStatus } from '../constants/feeTheme';
 import { relativeAge } from './parkingFee';

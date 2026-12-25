@@ -3,13 +3,14 @@ import { ActivityIndicator, LayoutChangeEvent, ScrollView, StyleSheet, Text, Tou
 import { TONE_STYLES, toneForStatus } from '../constants/feeTheme';
 import { formatDistanceEn } from '../navigation/format';
 import { TripParkingView, RecommendationTier } from '../hooks/useTripParking';
+import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { AppIcon, AppIconName } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 import { requestedTierText } from '../utils/tierLabel';
 import { FeeStatus } from '../shared/parking/model';
 import {
   ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS,
-  MAX_FONT_SCALE_BODY, MIN_TAP_TARGET, SCREEN_GUTTER,
+  MAX_FONT_SCALE_BODY, MIN_TAP_TARGET,
 } from '../constants/ui';
 
 interface ParkingRecommendationCardProps {
@@ -17,6 +18,8 @@ interface ParkingRecommendationCardProps {
   bottom: number;
   /** Save the car's position after arriving ("where did I park?"). */
   onRememberCar?: () => void;
+  /** Suggestions off: open the list of parkings around the car (on demand). */
+  onShowNearby?:  () => void;
   /** The car's position for this stop is already saved. */
   carSaved?:      boolean;
   /** Reports the card's height (the map keeps the car and buttons above it). */
@@ -130,10 +133,14 @@ const RememberCar: React.FC<RememberCarProps> = ({ onPress, saved }) => {
 };
 
 export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps> = ({
-  trip, bottom, onRememberCar, carSaved, onHeightChange,
+  trip, bottom, onRememberCar, onShowNearby, carSaved, onHeightChange,
 }) => {
+  const frame = useOverlayFrame();
   // Nothing drawn (or unmounted) → no height to keep clear.
-  const drawn = trip.status !== 'off'
+  // A trip straight to a parking needs no card on the way (suggestions off).
+  const quiet = !trip.suggestions && trip.error === null
+    && (trip.status === 'driving' || (trip.status === 'to_parking' && trip.destinationIsParking));
+  const drawn = trip.status !== 'off' && !quiet
     && (trip.status !== 'ready' || (trip.recommendation !== null && trip.tier !== null))
     && (trip.status !== 'to_parking' || trip.targetParking !== null)
     && (trip.status !== 'arrived_parking' || trip.targetParking !== null);
@@ -141,16 +148,26 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
     if (!drawn) onHeightChange?.(0);
   }, [drawn, onHeightChange]);
   useEffect(() => () => onHeightChange?.(0), [onHeightChange]);
-  if (trip.status === 'off') return null;
+  if (trip.status === 'off' || quiet) return null;
   const run = (action: () => Promise<void> | void) => () => { void action(); };
   const onLayout = onHeightChange
     ? (event: LayoutChangeEvent) => onHeightChange(event.nativeEvent.layout.height)
     : undefined;
 
+  // ── suggestions off: only a failed re-route is worth a line ──────────────
+  if (trip.status === 'driving') {
+    return (
+      <View style={[styles.pill, { left: frame.left, bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+        <AppIcon name="information-circle-outline" size={18} color="#B45309" />
+        <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{trip.error}</Text>
+      </View>
+    );
+  }
+
   // ── driving, search not started yet: one quiet line ──────────────────────
   if (trip.status === 'waiting') {
     return (
-      <View style={[styles.pill, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+      <View style={[styles.pill, { left: frame.left, bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <AppIcon name="car-outline" size={18} color="#0A67D8" />
         <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {trip.searchStartsInMeters
@@ -164,7 +181,7 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
   // ── first search running ──────────────────────────────────────────────────
   if (trip.status === 'searching') {
     return (
-      <View style={[styles.pill, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+      <View style={[styles.pill, { left: frame.left, bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <ActivityIndicator size="small" color="#0A67D8" />
         <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           Looking for parking nearby…
@@ -176,7 +193,7 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
   // ── nothing suitable: one line + retry ────────────────────────────────────
   if (trip.status === 'none') {
     return (
-      <View style={[styles.pill, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+      <View style={[styles.pill, { left: frame.left, bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <AppIcon name="information-circle-outline" size={18} color="#B45309" />
         <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {trip.error ? 'Parking data unavailable right now' : 'No free parking found nearby'}
@@ -192,7 +209,7 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
   if (trip.status === 'to_parking' && trip.targetParking) {
     const walk = trip.targetWalkMeters;
     return (
-      <View style={[styles.card, { bottom }]} onLayout={onLayout}>
+      <View style={[styles.card, frame, { bottom }]} onLayout={onLayout}>
         <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           To {trip.targetParking.name}
         </Text>
@@ -204,13 +221,17 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
         {trip.error && (
           <Text style={styles.warning} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{trip.error}</Text>
         )}
-        <View style={styles.actions}>
-          {/* Two equally long labels: equal widths. */}
-          <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} kind="primary" flex={1} />
-          {!trip.destinationIsParking && (
-            <Button label="Back to destination" icon="flag" onPress={run(trip.backToDestination)} flex={1} />
-          )}
-        </View>
+        {(trip.suggestions || !trip.destinationIsParking) && (
+          <View style={styles.actions}>
+            {/* Two equally long labels: equal widths. */}
+            {trip.suggestions && (
+              <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} kind="primary" flex={1} />
+            )}
+            {!trip.destinationIsParking && (
+              <Button label="Back to destination" icon="flag" onPress={run(trip.backToDestination)} flex={1} />
+            )}
+          </View>
+        )}
       </View>
     );
   }
@@ -219,7 +240,7 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
   if (trip.status === 'arrived_parking' && trip.targetParking) {
     const walk = trip.targetWalkMeters;
     return (
-      <View style={[styles.card, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+      <View style={[styles.card, frame, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           You’ve arrived at {trip.targetParking.name}
         </Text>
@@ -229,8 +250,28 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
         <OtherParkings trip={trip} />
         <RememberCar onPress={onRememberCar} saved={carSaved} />
         <View style={styles.actions}>
-          <Button label="End trip" icon="checkmark" onPress={trip.endTrip} kind="primary" />
-          <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} />
+          <Button label="End trip" icon="checkmark" onPress={trip.endTrip} kind="primary" flex={trip.suggestions ? undefined : 1} />
+          {trip.suggestions
+            ? <Button label="Next parking" icon="play-skip-forward" onPress={run(trip.nextParking)} />
+            : onShowNearby && <Button label="Other parkings" onPress={onShowNearby} flex={1} />}
+        </View>
+      </View>
+    );
+  }
+
+  if (trip.status === 'arrived_destination' && !trip.suggestions) {
+    return (
+      <View style={[styles.card, frame, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+        <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+          You’ve arrived at {trip.destinationLabel}
+        </Text>
+        {trip.error && (
+          <Text style={styles.warning} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{trip.error}</Text>
+        )}
+        <RememberCar onPress={onRememberCar} saved={carSaved} />
+        <View style={styles.actions}>
+          <Button label="End trip" icon="checkmark" onPress={trip.endTrip} kind="primary" flex={1} />
+          {onShowNearby && <Button label="Show parkings" onPress={onShowNearby} flex={1} />}
         </View>
       </View>
     );
@@ -239,7 +280,7 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
   if (trip.status === 'arrived_destination') {
     const ranked = trip.recommendation;
     return (
-      <View style={[styles.card, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+      <View style={[styles.card, frame, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
         <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           You’ve arrived at {trip.destinationLabel}
         </Text>
@@ -288,10 +329,10 @@ export const ParkingRecommendationCard: React.FC<ParkingRecommendationCardProps>
   const tone = TONE_STYLES[toneForStatus(candidate.status)];
 
   return (
-    <View style={[styles.card, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
+    <View style={[styles.card, frame, { bottom }]} onLayout={onLayout} accessibilityLiveRegion="polite">
       <View style={styles.headerRow}>
         <View style={[styles.badge, { backgroundColor: tone.accent }]}>
-          <Text style={styles.badgeGlyph}>{tone.glyph}</Text>
+          <Text style={styles.badgeGlyph} allowFontScaling={false}>{tone.glyph}</Text>
         </View>
         <View style={styles.headerText}>
           <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{candidate.name}</Text>
@@ -352,7 +393,7 @@ const PILL_MIN_HEIGHT = 36;
 
 const styles = StyleSheet.create({
   card: {
-    position: 'absolute', left: SCREEN_GUTTER, right: SCREEN_GUTTER,
+    position: 'absolute',
     backgroundColor: '#FFFFFF', borderRadius: 18,
     paddingHorizontal: 16, paddingVertical: 12,
     zIndex: 9_999,
@@ -361,7 +402,7 @@ const styles = StyleSheet.create({
   },
   // One-line status while driving: small, left-aligned, never in the way.
   pill: {
-    position: 'absolute', left: SCREEN_GUTTER, maxWidth: '78%',
+    position: 'absolute', maxWidth: '78%',
     flexDirection: 'row', alignItems: 'center', gap: 8,
     backgroundColor: '#FFFFFF', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 6, minHeight: PILL_MIN_HEIGHT,
     zIndex: 9_999,

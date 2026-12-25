@@ -11,7 +11,7 @@ const GOOGLE_MAPS_API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 
 const LOCATION_WHEN_IN_USE =
   'FreePark uses your location while the app is open to show parking near you, ' +
-  'build routes and suggest parking near your destination. It is not used in the background.';
+  'build routes and guide you to your destination. It is not used in the background.';
 
 module.exports = () => ({
   name: 'FreePark',

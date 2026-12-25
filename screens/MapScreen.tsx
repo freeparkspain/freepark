@@ -35,7 +35,7 @@ import { ParkingFocusCard } from "../components/ParkingFocusCard";
 import { ParkedCarMarker } from "../components/ParkedCarMarker";
 import { ParkingRecommendationCard } from "../components/ParkingRecommendationCard";
 import { VoiceSettingsButton } from "../components/VoiceSettingsButton";
-import { NavigationPanel } from "../components/NavigationPanel";
+import { NAV_BANNER_TOP, NavigationPanel } from "../components/NavigationPanel";
 import { NavigationArrow } from "../components/NavigationArrow";
 import { NavigationRoute } from "../components/NavigationRoute";
 import { NavigationRecenterButton } from "../components/NavigationRecenterButton";
@@ -44,6 +44,7 @@ import { ButtonLabel } from "../components/ButtonLabel";
 import { getCachedParking, loadAreaIntoCache, useMapParkings } from "../hooks/useMapParkings";
 import { useGeometryLoader } from "../hooks/useGeometryLoader";
 import { useNavigation } from "../hooks/useNavigation";
+import { useOverlayFrame } from "../hooks/useOverlayFrame";
 import { useCarTracking } from "../hooks/useCarTracking";
 import { useRouteProgress } from "../hooks/useRouteProgress";
 import { calibrateAppleMapsCamera, useNavigationCamera } from "../hooks/useNavigationCamera";
@@ -72,6 +73,7 @@ import {
   APPLE_CALIBRATION_INTERVAL_MS,
   AUTO_SEARCH_DEBOUNCE_MS,
   AUTO_SEARCH_MIN_ZOOM,
+  AUTO_STORED_MIN_ZOOM,
   NAV_PARKING_MAX,
   NAV_PARKING_RADIUS_M,
   NAV_PARKING_SHOW_REMAINING_M,
@@ -89,7 +91,7 @@ import {
   RECENT_HIDDEN_BY_FILTER_HINT,
   USER_FOCUS_DELTA,
 } from "../constants/mapUx";
-import { ParkingTone, TONE_STYLES, toneForStatus, FEE_FILTER_LABELS } from "../constants/feeTheme";
+import { ParkingTone, TONE_STYLES, toneForInfo, toneForStatus, FEE_FILTER_LABELS } from "../constants/feeTheme";
 import {
   CONTROL_FONT_SIZE, CONTROL_GAP, CONTROL_HEIGHT, CONTROL_RADIUS, MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL,
   ROUND_BUTTON_ICON_SIZE, ROUND_BUTTON_SIZE, SCREEN_GUTTER,
@@ -178,6 +180,13 @@ const APPLE_POI_CATEGORIES: NonNullable<React.ComponentProps<typeof MapView>['po
   'landmark', 'nationalMonument', 'castle', 'fortress', 'park', 'beach', 'marina',
   'publicTransport', 'airport', 'stadium', 'hotel', 'postOffice',
 ];
+// The pin's tip marks the place. Google Maps reads `anchor`; Apple Maps ignores
+// it and centres the view on the point, so there the pin is lifted by half its
+// height (`centerOffset` is ignored by Google Maps).
+const PIN_WIDTH = 30;
+const PIN_HEIGHT = 40;
+const PIN_ANCHOR = { x: 0.5, y: 1 } as const;
+const PIN_CENTER_OFFSET = { x: 0, y: -PIN_HEIGHT / 2 } as const;
 // Window (ms) after a marker tap during which a map-press for the SAME physical
 // tap (iOS fires both) is ignored — deterministic, unlike frame timing.
 const MARKER_TAP_GUARD_MS = 350;
@@ -187,7 +196,7 @@ const NEAR_ME_LOAD_MARGIN_M = 200;
 const NARROW_SCREEN_WIDTH = 360;
 const SEARCH_HINT_GAP = 8;
 const SEARCH_FIELD_MIN_WIDTH = 150;
-const FILTER_PILL_MAX_WIDTH = "36%";
+const FILTER_PILL_MAX_WIDTH = "42%";
 const CALLOUT_MAX_WIDTH = 240;
 // Gap between the search row and its dropdown (Recent places, results).
 const DROPDOWN_TOP_GAP = 8;
@@ -212,8 +221,9 @@ type RoutePreviewState =
 
 const IDLE_ROUTE_PREVIEW: RoutePreviewState = { kind: 'idle' };
 
-// Approximate heights of the navigation overlays (from their own styles), used
-// to compute usable map area for camera padding — NOT device-specific offsets.
+// Heights of the navigation overlays until they are measured. The camera keeps
+// using NAV_TOP_CARD_HEIGHT for its top padding on purpose: following every
+// one-/two-line change of the banner would make the map jump.
 const NAV_TOP_CARD_HEIGHT    = 110;
 // The arrival card shows "car location saved" for a save this recent and close.
 const CAR_SAVED_RECENT_MS    = 30 * 60_000;
@@ -259,6 +269,7 @@ export const MapScreen: React.FC = () => {
     fetchError,
     dataNotice,
     loadForRegion,
+    showStoredForRegion,
     loadZoneGeometry,
   } = useMapParkings();
   const { geometry, geometryLoading, loadGeometry, clearGeometry } = useGeometryLoader();
@@ -435,19 +446,24 @@ export const MapScreen: React.FC = () => {
   const [navFocus, setNavFocus] = useState<OsmParking | null>(null);
   const [tripCardHeight, setTripCardHeight] = useState(0);
   const [focusCardHeight, setFocusCardHeight] = useState(0);
-  const navOverlayHeight = navFocus ? focusCardHeight : nearMeOpen ? NEARBY_LIST_HEIGHT : tripCardHeight;
-  const navOverlayBottom = insets.bottom + NAV_BOTTOM_BAR_HEIGHT + NAV_OVERLAY_GAP;
+  const [nearListHeight, setNearListHeight] = useState(NEARBY_LIST_HEIGHT);
+  // Real heights of the instruction banner and the trip bar: both grow with
+  // the system font size and with a long street name.
+  const [navBannerHeight, setNavBannerHeight] = useState(NAV_TOP_CARD_HEIGHT);
+  const [navBarHeight, setNavBarHeight] = useState(NAV_BOTTOM_BAR_HEIGHT);
+  const navOverlayHeight = navFocus ? focusCardHeight : nearMeOpen ? nearListHeight : tripCardHeight;
+  const navOverlayBottom = insets.bottom + (nav.state.kind === 'arrived' ? 0 : navBarHeight) + NAV_OVERLAY_GAP;
 
   const mapLayout = React.useMemo(
     () => ({
       width:               windowWidth,
       height:              windowHeight,
       topOverlayHeight:    NAV_TOP_CARD_HEIGHT,
-      bottomOverlayHeight: NAV_BOTTOM_BAR_HEIGHT + (navOverlayHeight > 0 ? NAV_OVERLAY_GAP + navOverlayHeight : 0),
+      bottomOverlayHeight: navBarHeight + (navOverlayHeight > 0 ? NAV_OVERLAY_GAP + navOverlayHeight : 0),
       safeAreaTop:         insets.top,
       safeAreaBottom:      insets.bottom,
     }),
-    [windowWidth, windowHeight, insets.top, insets.bottom, navOverlayHeight],
+    [windowWidth, windowHeight, insets.top, insets.bottom, navOverlayHeight, navBarHeight],
   );
 
   const camera = useNavigationCamera({
@@ -678,6 +694,7 @@ export const MapScreen: React.FC = () => {
     return () => clearTimeout(timer);
   }, [visibleHint, dismissHint]);
 
+  const headerFrame = useOverlayFrame();
   // Floating layout, all measured from the safe area (the map is full screen).
   const topRow = insets.top + HEADER_TOP;
   const secondRow = topRow + CONTROL_HEIGHT + CONTROL_GAP;
@@ -955,6 +972,16 @@ export const MapScreen: React.FC = () => {
     loadForRegion(region, mapDisplay === 'zones');
   }, [loadForRegion, mapDisplay]);
 
+  // Zoomed out: the parkings stored in the app appear at once (clusters),
+  // without asking a public server for a whole city.
+  const showStoredParkings = useCallback((region: Region) => {
+    if (!showStoredForRegion(region)) return;
+    setSearchZones((prev) => {
+      const next = addSearchZone(prev, regionToBBox(region), MAX_SEARCH_ZONES);
+      return next.length === prev.length && next.every((b, i) => b === prev[i]) ? prev : next;
+    });
+  }, [showStoredForRegion]);
+
   // Switching to "Zones" loads the shapes for what is on screen right away.
   const previousDisplayRef = useRef(mapDisplay);
   useEffect(() => {
@@ -990,8 +1017,12 @@ export const MapScreen: React.FC = () => {
     }
     // Street level, browsing: load what is on screen without a button press.
     if (autoSearchTimerRef.current) clearTimeout(autoSearchTimerRef.current);
-    if (!navActive && !previewingRouteRef.current && zoomFromDelta(region.latitudeDelta) >= AUTO_SEARCH_MIN_ZOOM) {
-      autoSearchTimerRef.current = setTimeout(() => searchRegion(region, 'auto'), AUTO_SEARCH_DEBOUNCE_MS);
+    const settledZoom = zoomFromDelta(region.latitudeDelta);
+    if (!navActive && !previewingRouteRef.current && deltaToZoom(region.latitudeDelta) >= AUTO_STORED_MIN_ZOOM) {
+      const load = settledZoom >= AUTO_SEARCH_MIN_ZOOM
+        ? () => searchRegion(region, 'auto')
+        : () => showStoredParkings(region);
+      autoSearchTimerRef.current = setTimeout(load, AUTO_SEARCH_DEBOUNCE_MS);
     }
     setLatDelta(region.latitudeDelta);
     setViewportBounds(regionToBBox(region));
@@ -1008,7 +1039,7 @@ export const MapScreen: React.FC = () => {
     if (details?.isGesture === true && navActive) {
       navRef.current.setFollowing(false);
     }
-  }, [camera.handleRegionChangeComplete, navActive, searchRegion]);
+  }, [camera.handleRegionChangeComplete, navActive, searchRegion, showStoredParkings]);
 
   useEffect(() => () => {
     if (autoSearchTimerRef.current) clearTimeout(autoSearchTimerRef.current);
@@ -1019,10 +1050,12 @@ export const MapScreen: React.FC = () => {
     searchRegion(lastRegionRef.current, 'button');
   }, [searchRegion]);
 
+  const trackMapHeading = camera.handleRegionChange;
   // Marks the gesture as "in flight" on every frame the camera moves.
   const handleRegionChange = useCallback(() => {
     isGesturingRef.current = true;
-  }, []);
+    trackMapHeading();
+  }, [trackMapHeading]);
 
   // Map tap on an empty area: clears the selection, pins and route state.
   // Ignores the map-press that iOS fires for the SAME physical tap as a marker
@@ -1599,12 +1632,14 @@ export const MapScreen: React.FC = () => {
     if (!selectedParking) return null;
     const { info, evaluation } = evaluateParking(selectedParking, evaluationOptions);
     // An expired confirmation is shown like "not verified" (same as the details screen).
-    const tone = TONE_STYLES[confirmationExpired(info, evaluation) ? 'likely' : toneForStatus(info.status)];
+    const tone = TONE_STYLES[
+      confirmationExpired(info, evaluation) && info.access !== 'customers' ? 'likely' : toneForInfo(info)
+    ];
     return {
       label: tone.label,
       badgeBg: tone.badgeBg,
       badgeText: tone.badgeText,
-      verdict: verdictLine(evaluation),
+      verdict: verdictLine(evaluation, info.access),
       source: sourceLine(info, evaluationOptions.nowMs),
       warn: needsSignCheck(info, evaluation),
     };
@@ -1663,8 +1698,9 @@ export const MapScreen: React.FC = () => {
 
         {/* ── Active turn-by-turn navigation overlays ─────────────────────────── */}
         {/* Premium layered route (casing + accent + highlight); only the part
-            ahead of the car is drawn. Split memoized in useRouteProgress. */}
-        {navActive && nav.route && (
+            ahead of the car is drawn, and nothing after arrival (without a
+            tracked car the whole driven route would come back). */}
+        {navActive && nav.route && nav.state.kind !== 'arrived' && (
           <NavigationRoute
             key={routeKey}
             route={renderRoute}
@@ -1679,18 +1715,20 @@ export const MapScreen: React.FC = () => {
             // (and it re-rasterises), fixing the "tapped point disappears" case.
             key={`nav-dest-${navigationEndpoint.latitude.toFixed(5)},${navigationEndpoint.longitude.toFixed(5)}`}
             coordinate={navigationEndpoint}
-            anchor={{ x: 0.5, y: 1 }}
+            anchor={PIN_ANCHOR}
+            centerOffset={PIN_CENTER_OFFSET}
           >
             <CustomPinView color="#EF4444" />
           </Marker>
         )}
         {/* Recommended parking during a trip (green-blue pin). It marks a parking
             AREA — FreePark does not know whether a space is free right now. */}
-        {navActive && trip.recommendation && (
+        {navActive && trip.suggestions && trip.recommendation && (
           <Marker
             key={`trip-rec-${trip.recommendation.candidate.id}`}
             coordinate={trip.recommendation.candidate.position}
-            anchor={{ x: 0.5, y: 1 }}
+            anchor={PIN_ANCHOR}
+            centerOffset={PIN_CENTER_OFFSET}
             zIndex={14}
           >
             <CustomPinView color={TONE_STYLES[toneForStatus(trip.recommendation.candidate.status)].accent} />
@@ -1703,6 +1741,7 @@ export const MapScreen: React.FC = () => {
             key={`nav-car-${nav.routeRevision}`}
             coordinate={car.animatedCoordinate}
             rotation={car.rotation}
+            mapHeading={camera.mapHeading}
           />
         )}
 
@@ -1725,7 +1764,8 @@ export const MapScreen: React.FC = () => {
           <Marker
             key={`preview-dest-${selectedDestination.id}`}
             coordinate={selectedDestination.position}
-            anchor={{ x: 0.5, y: 1 }}
+            anchor={PIN_ANCHOR}
+            centerOffset={PIN_CENTER_OFFSET}
             zIndex={15}
           >
             <CustomPinView color="#EF4444" />
@@ -1746,7 +1786,8 @@ export const MapScreen: React.FC = () => {
             key={`search-${searchPin.latitude}`}
             ref={searchMarkerRef}
             coordinate={{ latitude: searchPin.latitude, longitude: searchPin.longitude }}
-            anchor={{ x: 0.5, y: 1 }}
+            anchor={PIN_ANCHOR}
+            centerOffset={PIN_CENTER_OFFSET}
           >
             <CustomPinView color="#EF4444" />
             <Callout>
@@ -1768,7 +1809,8 @@ export const MapScreen: React.FC = () => {
             key={`drop-${droppedPin.id}`}
             ref={droppedMarkerRef}
             coordinate={{ latitude: droppedPin.latitude, longitude: droppedPin.longitude }}
-            anchor={{ x: 0.5, y: 1 }}
+            anchor={PIN_ANCHOR}
+            centerOffset={PIN_CENTER_OFFSET}
           >
             <CustomPinView color="#EF4444" />
             <Callout>
@@ -1821,7 +1863,7 @@ export const MapScreen: React.FC = () => {
             </TouchableOpacity>
           )}
           <View style={styles.attribution} pointerEvents="none">
-            <Text style={styles.attributionText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
+            <Text style={styles.attributionText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
               Parking data © OpenStreetMap contributors
             </Text>
           </View>
@@ -1839,13 +1881,14 @@ export const MapScreen: React.FC = () => {
       {!navActive && !previewingRoute && (
         <>
           {/* Header: search bar + free/all filter toggle */}
-          <View style={[styles.headerWrapper, { top: topRow }]}>
+          <View style={[styles.headerWrapper, headerFrame, { top: topRow }]}>
             <View style={styles.searchBox}>
               <SearchBar
                 onLocationSelect={handleLocationSelect}
                 onClear={() => setSearchPin(null)}
                 onRecentSelect={handleRecentSelect}
                 dropdownMaxHeight={dropdownMaxHeight}
+                dropdownWidth={windowWidth - headerFrame.left - headerFrame.right}
               />
             </View>
             <View style={styles.filterBox}>
@@ -1898,7 +1941,7 @@ export const MapScreen: React.FC = () => {
               between the round buttons is too narrow for a sentence). */}
           {visibleHint && (
             <TouchableOpacity
-              style={[styles.searchHintBox, { top: secondRow + CONTROL_HEIGHT + SEARCH_HINT_GAP }]}
+              style={[styles.searchHintBox, headerFrame, { top: secondRow + CONTROL_HEIGHT + SEARCH_HINT_GAP }]}
               onPress={() => dismissHint(visibleHint)}
               activeOpacity={0.8}
               accessibilityRole="button"
@@ -1966,7 +2009,7 @@ export const MapScreen: React.FC = () => {
           (where Google Maps keeps its search button while navigating). */}
       {navActive && carTrackingActive && !nearMeOpen && !navFocus && !tripArrived && (
         <TouchableOpacity
-          style={[styles.nearMeButton, { top: insets.top + 8 + NAV_TOP_CARD_HEIGHT + 10 }]}
+          style={[styles.nearMeButton, { top: insets.top + NAV_BANNER_TOP + navBannerHeight + CONTROL_GAP }]}
           onPress={openNearMe}
           activeOpacity={0.85}
           accessibilityRole="button"
@@ -1989,6 +2032,7 @@ export const MapScreen: React.FC = () => {
           legend={miniLegendTones(nearMeItems.map((item) => item.tone))}
           onLegendPress={openMapView}
           onClose={backToDriving}
+          onHeightChange={setNearListHeight}
           emptyText={`No parking known within ${NEAR_ME_RADIUS_M} m — keep driving and try again.`}
         />
       )}
@@ -1998,7 +2042,10 @@ export const MapScreen: React.FC = () => {
           name={parkingDisplayName(navFocus)}
           kindLabel={parkingKindLabel(navFocus.tags)}
           tone={parkingTone(navFocus, evaluationOptions.nowMs)}
-          verdict={verdictLine(evaluateParking(navFocus, evaluationOptions).evaluation)}
+          verdict={verdictLine(
+            evaluateParking(navFocus, evaluationOptions).evaluation,
+            parkingFeeInfo(navFocus, evaluationOptions.nowMs).access,
+          )}
           distanceFromCar={carPosition ? haversineDistance(carPosition, navFocus.position) : null}
           walkToDestination={trip.destinationIsParking || !trip.destinationPosition
             ? null
@@ -2026,6 +2073,7 @@ export const MapScreen: React.FC = () => {
           trip={trip}
           onRememberCar={rememberCar}
           carSaved={carSavedThisTrip}
+          onShowNearby={openNearMe}
           bottom={navOverlayBottom}
           onHeightChange={setTripCardHeight}
         />
@@ -2039,6 +2087,8 @@ export const MapScreen: React.FC = () => {
         onRecenter={handleNavigationRecenter}
         onRetry={handleRetryNavigation}
         hideArrived={tripArrived}
+        onBannerHeight={setNavBannerHeight}
+        onBarHeight={setNavBarHeight}
       />
     </View>
   );
@@ -2070,8 +2120,6 @@ const styles = StyleSheet.create({
   // `top` comes from the safe area at render time (topRow / secondRow).
   headerWrapper: {
     position: "absolute",
-    left: SCREEN_GUTTER,
-    right: SCREEN_GUTTER,
     flexDirection: "row",
     alignItems: "flex-start",
     zIndex: 100,
@@ -2113,8 +2161,6 @@ const styles = StyleSheet.create({
   },
   searchHintBox: {
     position: "absolute",
-    left: SCREEN_GUTTER,
-    right: SCREEN_GUTTER,
     zIndex: 80,
     backgroundColor: "#FEF3C7",
     borderRadius: 12,
@@ -2154,12 +2200,6 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   attributionText: { fontSize: 10, color: "#334155" },
-  navArrow: {
-    width: 34, height: 34, borderRadius: 17,
-    backgroundColor: "#007AFF", borderWidth: 3, borderColor: "#ffffff",
-    alignItems: "center", justifyContent: "center",
-  },
-  navArrowGlyph: { color: "#ffffff", fontSize: 16, fontWeight: "900", marginTop: -1 },
   recenterContainer: { position: "absolute", right: SCREEN_GUTTER },
   roundButton: {
     position: "absolute",
@@ -2181,7 +2221,7 @@ const styles = StyleSheet.create({
   nearMeButton: {
     position: "absolute",
     right: SCREEN_GUTTER,
-    height: CONTROL_HEIGHT,
+    minHeight: CONTROL_HEIGHT,
     borderRadius: CONTROL_RADIUS,
     paddingLeft: 8,
     paddingRight: 14,
@@ -2282,7 +2322,7 @@ const searchAreaIconStyles = StyleSheet.create({
 });
 
 const pinStyles = StyleSheet.create({
-  container: { alignItems: "center", width: 30, height: 40 },
+  container: { alignItems: "center", width: PIN_WIDTH, height: PIN_HEIGHT },
   head: {
     width: 28,
     height: 28,

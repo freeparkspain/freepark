@@ -1,15 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Animated, LayoutChangeEvent, Platform, StyleSheet,
-  Text, TouchableOpacity, View,
+  Animated, LayoutChangeEvent, ScrollView, StyleSheet,
+  Text, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { SelectedDestination, RouteInfo, LatLng } from '../types/parking';
 import { formatDistance, formatDuration, haversineDistance } from '../utils/geo';
+import { TRIP_PARKING_CONFIG } from '../constants/tripParking';
 import { AppIcon, AppIconName } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 import {
   ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS,
-  MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET,
+  MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET, SHEET_MAX_HEIGHT_RATIO,
 } from '../constants/ui';
 import {
   DESTINATION_ICON_BG, DESTINATION_ICON_COLOR, DESTINATION_ICON_SIZE, DESTINATION_KIND_ICON,
@@ -62,13 +65,18 @@ const SHEET_HIDDEN_OFFSET_DEFAULT = 360;
 const ACCENT              = '#007AFF';
 const WARNING_TEXT        = '#B45309';
 const DETAILS_CHEVRON_SIZE = 14;
+// Phones without a home indicator still get some room under the last button.
+const SHEET_MIN_BOTTOM_PADDING = 16;
 
 export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   destination, parkingFee, onOpenDetails, routingNote, parkingAccessLabel, parkingAccessLoading = false,
   previewStatus, routeInfo, userLocation, canNavigate, routeError,
   locationDenied, onPreviewRoute, onStartRoute, onStartTrip, onRequestLocation, onClose, onHeightChange,
 }) => {
-  const translateY = useRef(new Animated.Value(SHEET_HIDDEN_OFFSET_DEFAULT)).current;
+  const frame = useOverlayFrame(0);
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const [translateY] = useState(() => new Animated.Value(SHEET_HIDDEN_OFFSET_DEFAULT));
   // Last measured height WITH content — how far the sheet slides to hide.
   const [contentHeight, setContentHeight] = useState(SHEET_HIDDEN_OFFSET_DEFAULT);
   const handleLayout = (event: LayoutChangeEvent) => {
@@ -105,18 +113,29 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
       ? 'No route provider configured'
       : 'Start trip';
   const startIcon: AppIconName = !canNavigate ? 'settings-outline' : 'navigate';
-  const assistantHint = destination?.type === 'parking'
-    ? 'Navigates to this parking and keeps alternatives ready. Keep FreePark open while driving.'
-    : 'Looks for free parking near your destination as you drive. Keep FreePark open while driving.';
+  const assistantHint = !TRIP_PARKING_CONFIG.suggestionsEnabled
+    ? 'Keep FreePark open while driving. Tap “Parking” on the way to see parkings around you.'
+    : destination?.type === 'parking'
+      ? 'Navigates to this parking and keeps alternatives ready. Keep FreePark open while driving.'
+      : 'Looks for free parking near your destination as you drive. Keep FreePark open while driving.';
 
   return (
     <Animated.View
-      style={[styles.sheet, { transform: [{ translateY }] }]}
+      style={[
+        styles.sheet,
+        frame,
+        { paddingBottom: Math.max(insets.bottom, SHEET_MIN_BOTTOM_PADDING), transform: [{ translateY }] },
+      ]}
       pointerEvents={destination ? 'box-none' : 'none'}
       onLayout={handleLayout}
     >
       {destination && (
-        <>
+        // Large text on a small phone: the sheet stops growing and scrolls.
+        <ScrollView
+          style={[styles.scroll, { maxHeight: windowHeight * SHEET_MAX_HEIGHT_RATIO }]}
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.handle} />
 
           <View style={styles.header}>
@@ -162,7 +181,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 disabled={!onOpenDetails}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Hours, rules and sources for this parking"
+                accessibilityLabel="Hours and rules of this parking"
               >
                 {parkingFee.warn ? (
                   <Text style={styles.signWarning} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
@@ -176,7 +195,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 {onOpenDetails && (
                   <View style={styles.detailsLink}>
                     <Text style={styles.detailsLinkText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
-                      Hours, rules & sources
+                      Hours & rules
                     </Text>
                     <AppIcon name="chevron-forward" size={DETAILS_CHEVRON_SIZE} color={ACCENT} />
                   </View>
@@ -307,7 +326,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
               </TouchableOpacity>
             </>
           )}
-        </>
+        </ScrollView>
       )}
     </Animated.View>
   );
@@ -316,12 +335,11 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
 const styles = StyleSheet.create({
   sheet: {
     position:             'absolute',
-    bottom: 0, left: 0, right: 0,
+    bottom: 0,
     backgroundColor:      '#ffffff',
     borderTopLeftRadius:  24,
     borderTopRightRadius: 24,
     paddingHorizontal:    20,
-    paddingBottom:        Platform.OS === 'ios' ? 28 : 16,
     shadowColor:          '#000',
     shadowOffset:         { width: 0, height: -4 },
     shadowOpacity:        0.10,
@@ -329,6 +347,7 @@ const styles = StyleSheet.create({
     elevation:            20,
     zIndex:               9999,
   },
+  scroll: { flexGrow: 0 },
   handle: {
     width: 44, height: 5, borderRadius: 3,
     backgroundColor: '#E5E7EB',

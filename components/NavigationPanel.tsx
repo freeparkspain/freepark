@@ -1,14 +1,20 @@
 import React from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking, useWindowDimensions,
+  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, LayoutChangeEvent, Linking, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationState } from '../types/navigation';
 import { formatDistanceEn, formatDurationEn } from '../navigation/format';
+import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { AppIcon, AppIconName } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 import { MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET } from '../constants/ui';
 
+/** Gap between the status bar and the instruction banner. */
+export const NAV_BANNER_TOP = 8;
+// The trip bar floats this far above the home indicator and from the sides.
+const TRIP_BAR_LIFT = 12;
+const TRIP_BAR_GUTTER = 12;
 // Below this width the trip bar drops its recenter button (the floating
 // recenter button over the map does the same job) so the time stays readable.
 const COMPACT_BAR_WIDTH = 380;
@@ -23,6 +29,9 @@ interface NavigationPanelProps {
   onRetry?:     () => void;
   /** The trip assistant shows its own arrival card (End trip / Next parking). */
   hideArrived?: boolean;
+  /** Real height of the instruction banner / the trip bar (font size, long names). */
+  onBannerHeight?: (height: number) => void;
+  onBarHeight?:    (height: number) => void;
 }
 
 interface ManeuverIcon {
@@ -59,14 +68,16 @@ function etaText(epochMs: number): string {
 }
 
 export const NavigationPanel: React.FC<NavigationPanelProps> = ({
-  state, onStop, onToggleMute, onRecenter, onRetry, hideArrived = false,
+  state, onStop, onToggleMute, onRecenter, onRetry, hideArrived = false, onBannerHeight, onBarHeight,
 }) => {
+  const bannerFrame = useOverlayFrame();
+  const barFrame = useOverlayFrame(TRIP_BAR_GUTTER);
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   if (state.kind === 'idle') return null;
 
-  const topOffset    = insets.top + 8;
-  const bottomOffset = insets.bottom + 12;
+  const topOffset    = insets.top + NAV_BANNER_TOP;
+  const bottomOffset = insets.bottom + TRIP_BAR_LIFT;
 
   // ── Transient / terminal states ────────────────────────────────────────────
   if (state.kind === 'requestingLocation' || state.kind === 'buildingRoute') {
@@ -142,7 +153,11 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
     <>
       {/* Top maneuver banner — compact, anchored to the top safe area so it
           reads at a glance without covering much of the map (BUG 7). */}
-      <View style={[styles.topBanner, { top: topOffset }]} pointerEvents="box-none">
+      <View
+        style={[styles.topBanner, bannerFrame, { top: topOffset }]}
+        pointerEvents="box-none"
+        onLayout={onBannerHeight ? (event: LayoutChangeEvent) => onBannerHeight(event.nativeEvent.layout.height) : undefined}
+      >
         <View style={styles.bannerRow}>
           <View style={styles.icon}>
             <AppIcon
@@ -155,14 +170,14 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             />
           </View>
           <View style={styles.bannerTextCol}>
-            <Text style={styles.distanceToTurn}>
+            <Text style={styles.distanceToTurn} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
               {formatDistanceEn(state.distanceToNextManeuverMeters)}
             </Text>
-            <Text style={styles.instruction} numberOfLines={2} ellipsizeMode="tail">
+            <Text style={styles.instruction} numberOfLines={2} ellipsizeMode="tail" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               {state.currentInstruction}
             </Text>
             {state.streetName ? (
-              <Text style={styles.street} numberOfLines={1} ellipsizeMode="tail">
+              <Text style={styles.street} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {state.streetName}
               </Text>
             ) : null}
@@ -192,7 +207,11 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
       </View>
 
       {/* Bottom trip bar — designed ETA / distance readout */}
-      <View style={[styles.bottomBar, { bottom: bottomOffset }]} pointerEvents="box-none">
+      <View
+        style={[styles.bottomBar, barFrame, { bottom: bottomOffset }]}
+        pointerEvents="box-none"
+        onLayout={onBarHeight ? (event: LayoutChangeEvent) => onBarHeight(event.nativeEvent.layout.height + TRIP_BAR_LIFT) : undefined}
+      >
         <View style={styles.tripInfo}>
           <Text
             style={styles.tripTime}
@@ -267,8 +286,6 @@ const styles = StyleSheet.create({
   // Compact top card: ~fixed 16 margin, small padding, ≤2-line instruction.
   topBanner: {
     position: 'absolute',
-    left: 16,
-    right: 16,
     backgroundColor: '#0A5FD6',
     borderRadius: 16,
     paddingHorizontal: 14,
@@ -303,8 +320,6 @@ const styles = StyleSheet.create({
 
   bottomBar: {
     position: 'absolute',
-    left: 12,
-    right: 12,
     backgroundColor: '#ffffff',
     borderRadius: 20,
     paddingHorizontal: 18,
@@ -345,7 +360,7 @@ const styles = StyleSheet.create({
   },
   statusCard: {
     backgroundColor: '#fff', borderRadius: 18, paddingHorizontal: 24, paddingVertical: 20,
-    alignItems: 'center', gap: 12, minWidth: 240,
+    alignItems: 'center', gap: 12, minWidth: 240, maxWidth: '90%',
     shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2, shadowRadius: 12, elevation: 12,
   },

@@ -41,6 +41,9 @@ const MENU_MAX_HEIGHT_RATIO = 0.72;
 // The menu is this wide, or the screen minus its side margins if narrower.
 const MENU_MAX_WIDTH = 320;
 const CHIP_DOT_SIZE = 10;
+// The number of parkings is shown from these screen widths up.
+const COUNT_MIN_WIDTH_SHORT_LABEL = 375;
+const COUNT_MIN_WIDTH = 480;
 
 interface SectionTitleProps {
   children: string;
@@ -77,6 +80,10 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
   const withUnverified = feeFilter === "free" && includeUnverifiedFree;
   const pillLabel = withUnverified ? FREE_WITH_UNVERIFIED_SHORT_LABEL : FEE_FILTER_SHORT_LABELS[feeFilter];
 
+  // On narrow phones the filter's name needs the room more than the number.
+  const showCount = count !== undefined
+    && windowWidth >= (feeFilter === "all" ? COUNT_MIN_WIDTH_SHORT_LABEL : COUNT_MIN_WIDTH);
+
   return (
     <View>
       <TouchableOpacity
@@ -95,7 +102,7 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
         >
           {pillLabel}
         </ButtonLabel>
-        {count !== undefined && (
+        {showCount && (
           <View className={`rounded-full px-2 py-0.5 ${active ? "bg-blue-400" : "bg-gray-100"}`}>
             <ButtonLabel className={`text-xs font-bold ${active ? "text-white" : "text-gray-600"}`}>
               {count}
