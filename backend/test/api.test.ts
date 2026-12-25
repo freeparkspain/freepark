@@ -115,6 +115,9 @@ describe('GET /parking/nearby', () => {
     expect(names(without)).not.toContain('Private');
     const withRestricted = (await get(`/parking/nearby?lat=${CENTER.latitude}&lon=${CENTER.longitude}&radius=2500&includeRestricted=true`)).json();
     expect(names(withRestricted)).toContain('Private');
+    // Customer car parks have their own switch; it never brings private ones.
+    const withCustomers = (await get(`/parking/nearby?lat=${CENTER.latitude}&lon=${CENTER.longitude}&radius=2500&includeCustomers=true`)).json();
+    expect(names(withCustomers)).not.toContain('Private');
   });
 
   it('rejects invalid or excessive input', async () => {

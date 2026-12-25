@@ -30,11 +30,14 @@
 
 import { LatLng, OsmParking } from '../types/parking';
 import { isRestrictedParking } from '../utils/parking';
+import { isParkingEntrance, standaloneGarageEntrances } from '../shared/osm/entrances';
 import {
+  ParsedOsmElement,
   computeCenter,
   isClosedRing,
   isOverpassEnvelope,
   osmGeoToCoords as sharedOsmGeoToCoords,
+  overpassRuntimeError,
   parseOsmCoordinate,
   parseOsmElement,
   relationOuterRing,
@@ -236,6 +239,10 @@ async function fetchParallel(
           throw new Error(`Overpass HTTP ${res.status}`);
         }
         const json    = await res.json();
+        // HTTP 200, but the server gave up half-way: an empty or cut-short
+        // list. Treat it as a failed answer, not as "no parking here".
+        const runtimeError = overpassRuntimeError(json);
+        if (runtimeError) throw new Error(`Overpass runtime error: ${runtimeError}`);
         const elapsed = Date.now() - t0;
         if (elapsed < pool.fastestMs) pool.setFastest(url, elapsed);
         console.log(`[overpassService] ${host} OK in ${elapsed} ms`);
@@ -250,7 +257,11 @@ async function fetchParallel(
         if (ctrl.signal.aborted) throw err;
         if (responded) {
           // HTTP error or bad body — already classified above.
-          if (!(err instanceof Error && err.message.startsWith('Overpass HTTP'))) {
+          if (err instanceof Error && err.message.startsWith('Overpass runtime error')) {
+            // This query was too heavy — the mirror itself is healthy.
+            errors.push(`${host}:runtime-error`);
+            console.warn(`[overpassService] ${host} → ${err.message}`);
+          } else if (!(err instanceof Error && err.message.startsWith('Overpass HTTP'))) {
             pool.addFailed(url, now + pool.blacklistMs);
             errors.push(`${host}:bad-response`);
           }
@@ -284,6 +295,9 @@ async function fetchParallel(
 
 // ─── Запрос ───────────────────────────────────────────────────────────────────
 
+/** Memory a mirror may use for one viewport query (whole city ≈ 32 MB). */
+const MAX_QUERY_MEMORY_BYTES = 64_000_000;
+
 export function buildOverpassQuery(
   south: number, west: number, north: number, east: number,
   withGeometry = false,
@@ -297,7 +311,9 @@ export function buildOverpassQuery(
   // elements / ~105 KB. One request that succeeds beats a second geometry
   // request that a slow public mirror often never answers.
   // Server timeout 25 s: busy mirrors needed 11–20 s even for small views.
-  return `[out:json][timeout:25][maxsize:${withGeometry ? 16_000_000 : 2_000_000}];
+  // maxsize: the old 2 MB limit made a city-wide search "run out of memory" on
+  // the server (it asked for 32 MB, 2026-12-25), which returned no parkings.
+  return `[out:json][timeout:25][maxsize:${MAX_QUERY_MEMORY_BYTES}];
 (
   node["amenity"="parking"](${bbox});
   way["amenity"="parking"](${bbox});
@@ -306,6 +322,7 @@ export function buildOverpassQuery(
   way["parking"="lane"](${bbox});
   node["parking"="street_side"](${bbox});
   node["parking"="lane"](${bbox});
+  node["amenity"="parking_entrance"](${bbox});
   way["highway"]["parking:left"~"^(yes|lane|street_side|on_kerb|half_on_kerb|shoulder)$"](${bbox});
   way["highway"]["parking:right"~"^(yes|lane|street_side|on_kerb|half_on_kerb|shoulder)$"](${bbox});
   way["highway"]["parking:both"~"^(yes|lane|street_side|on_kerb|half_on_kerb|shoulder)$"](${bbox});
@@ -328,16 +345,28 @@ export async function fetchParkingData(
 // ─── Парсинг ответа Overpass ──────────────────────────────────────────────────
 // Element parsing lives in shared/osm/elements.ts so the API importer parses
 // Overpass exactly like the app. The app additionally drops parkings an
-// ordinary driver cannot use (private/customers/permit/residents).
+// ordinary driver cannot use (private/permit/residents). Customer car parks
+// (supermarkets, shopping centres) stay on the map, labelled "Customers only"
+// — they never count as free (shared/parking/eligibility: verdict restricted).
 
 export { isOverpassEnvelope, computeCenter };
 
 export function parseOverpassData(json: unknown): OsmParking[] {
   if (!isOverpassEnvelope(json)) return [];
-  const byId = new Map<string, OsmParking>();
+  const parkings: ParsedOsmElement[] = [];
+  const entrances: ParsedOsmElement[] = [];
   for (const element of json.elements) {
     const parsed = parseOsmElement(element);
-    if (!parsed || isRestrictedParking(parsed.tags)) continue;
+    if (!parsed) continue;
+    if (isParkingEntrance(parsed.tags)) entrances.push(parsed);
+    else parkings.push(parsed);
+  }
+  // Compared with ALL mapped parkings (also private ones): the door of a
+  // private garage must not come back as a public parking.
+  const garages = standaloneGarageEntrances(entrances, parkings);
+  const byId = new Map<string, OsmParking>();
+  for (const parsed of [...parkings, ...garages]) {
+    if (isRestrictedParking(parsed.tags)) continue;
     byId.set(parsed.osmId, {
       id:       parsed.osmId,
       position: parsed.position,
@@ -429,7 +458,7 @@ export function buildParkingAccessQuery(parking: OsmParking): string {
   const radius = calculateParkingAccessRadius(parking);
   const around = `(around:${radius},${latitude},${longitude})`;
 
-  return `[out:json][timeout:10][maxsize:500000];
+  return `[out:json][timeout:10][maxsize:${MAX_QUERY_MEMORY_BYTES}];
 (
   node["amenity"="parking_entrance"]["access"!~"^(no|private)$"]["vehicle"!~"^(no|private)$"]["motor_vehicle"!~"^(no|private)$"]${around};
   way["highway"="service"]["access"!~"^(no|private)$"]["vehicle"!~"^(no|private)$"]["motor_vehicle"!~"^(no|private)$"]${around};
@@ -615,7 +644,7 @@ export async function fetchParkingGeometryBatch(
 
   // [timeout:20] — a batch covers a small, close-zoom viewport (a few dozen
   // elements at most), so this still finishes well within the budget.
-  const query = `[out:json][timeout:20][maxsize:1000000];(${parts.join('')});out geom;`;
+  const query = `[out:json][timeout:20][maxsize:${MAX_QUERY_MEMORY_BYTES}];(${parts.join('')});out geom;`;
   const json  = await fetchParallel(query, GEO_POOL, 'geo', signal);
 
   for (const el of ((json as { elements: unknown[] }).elements as any[])) {

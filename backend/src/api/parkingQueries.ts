@@ -30,6 +30,8 @@ export interface ParkingRow {
 export interface QueryFilters {
   filter:            FeeFilter;
   includeRestricted: boolean;
+  /** Also return customers-only car parks (the app labels them). */
+  includeCustomers?: boolean;
 }
 
 const SELECT_COLUMNS = `
@@ -53,8 +55,9 @@ function statusClause(filter: FeeFilter): string {
   }
 }
 
-function restrictionClause(includeRestricted: boolean): string {
-  return includeRestricted ? '' : `AND p.access NOT IN ('private', 'no', 'customers', 'permit', 'residents')`;
+function restrictionClause({ includeRestricted, includeCustomers }: QueryFilters): string {
+  if (includeRestricted) return '';
+  return `AND p.access NOT IN ('private', 'no', 'permit', 'residents'${includeCustomers ? '' : `, 'customers'`})`;
 }
 
 /** Parkings whose every source record disappeared are hidden. */
@@ -69,7 +72,7 @@ export async function queryBbox(db: Db, bbox: GeoBBox, filters: QueryFilters, ca
     `SELECT ${SELECT_COLUMNS}, NULL::float8 AS distance_m
        FROM parkings p
       WHERE p.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
-        ${statusClause(filters.filter)} ${restrictionClause(filters.includeRestricted)} ${HAS_ACTIVE_SOURCE}
+        ${statusClause(filters.filter)} ${restrictionClause(filters)} ${HAS_ACTIVE_SOURCE}
       ORDER BY ${STATUS_ORDER}, p.confidence DESC, p.id
       LIMIT $5`,
     [bbox.west, bbox.south, bbox.east, bbox.north, cap],
@@ -89,7 +92,7 @@ export async function queryNearby(
             ST_Distance(p.centroid, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) AS distance_m
        FROM parkings p
       WHERE ST_DWithin(p.centroid, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)
-        ${statusClause(filters.filter)} ${restrictionClause(filters.includeRestricted)} ${HAS_ACTIVE_SOURCE}
+        ${statusClause(filters.filter)} ${restrictionClause(filters)} ${HAS_ACTIVE_SOURCE}
       ORDER BY distance_m, p.id
       LIMIT $4`,
     [center.longitude, center.latitude, radiusMeters, cap],
@@ -123,7 +126,7 @@ export async function queryCorridor(
       WHERE (ST_DWithin(p.centroid, route.g::geography, $2)
              OR ($3::float8 IS NOT NULL
                  AND ST_DWithin(p.centroid, ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, $5)))
-        ${statusClause(filters.filter)} ${restrictionClause(filters.includeRestricted)} ${HAS_ACTIVE_SOURCE}
+        ${statusClause(filters.filter)} ${restrictionClause(filters)} ${HAS_ACTIVE_SOURCE}
       ORDER BY distance_m, p.id
       LIMIT $6`,
     [line, corridorMeters, destination?.longitude ?? null, destination?.latitude ?? null, destinationRadiusMeters, cap],

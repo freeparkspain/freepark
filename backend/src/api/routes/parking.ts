@@ -78,7 +78,7 @@ export function registerParkingRoutes(app: FastifyInstance, deps: ApiDeps): void
     const arrivalMs = resolveArrival(query.arrival, nowMs);
     const cap = Math.min(1_000, query.limit * 4);
     const rows = await queryNearby(deps.db, { latitude: query.lat, longitude: query.lon }, query.radius,
-      { filter: query.filter, includeRestricted: query.includeRestricted }, cap);
+      { filter: query.filter, includeRestricted: query.includeRestricted, includeCustomers: query.includeCustomers }, cap);
     const items = evaluateRows(rows, arrivalMs, query.filter, query.includeUnverified, query.minStay, nowMs);
     for (const item of items) item.why.unshift(`${item.distanceMeters ?? '?'} m from the requested point`);
     return listResponse(items.slice(0, query.limit), arrivalMs, query.filter, query.includeUnverified,
@@ -90,7 +90,8 @@ export function registerParkingRoutes(app: FastifyInstance, deps: ApiDeps): void
     const nowMs = deps.now();
     const arrivalMs = resolveArrival(query.arrival, nowMs);
     const cap = Math.min(1_000, query.limit * 4);
-    const rows = await queryBbox(deps.db, query, { filter: query.filter, includeRestricted: query.includeRestricted }, cap);
+    const rows = await queryBbox(deps.db, query,
+      { filter: query.filter, includeRestricted: query.includeRestricted, includeCustomers: query.includeCustomers }, cap);
     const items = evaluateRows(rows, arrivalMs, query.filter, query.includeUnverified, query.minStay, nowMs);
     return listResponse(items.slice(0, query.limit), arrivalMs, query.filter, query.includeUnverified,
       rows.length >= cap || items.length > query.limit, nowMs);

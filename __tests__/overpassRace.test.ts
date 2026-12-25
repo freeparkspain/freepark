@@ -2,7 +2,7 @@
 // cancelled request with "FetchRequestCanceledException" (name "Error"), not
 // an AbortError. Race losers must not be blacklisted because of that.
 
-type Behaviour = 'ok' | 'slow-ok' | 'unreachable' | 'hang' | 'http504';
+type Behaviour = 'ok' | 'slow-ok' | 'unreachable' | 'hang' | 'http504' | 'out-of-memory';
 
 interface Call { host: string; aborted: () => boolean }
 
@@ -21,6 +21,10 @@ function installFetch(behaviours: Record<string, Behaviour>) {
       const body = { elements: [{ type: 'node', id: 1, lat: 36.72, lon: -4.42, tags: { amenity: 'parking', fee: 'no' } }] };
       const ok = () => resolve({ ok: true, status: 200, json: async () => body });
       if (behaviour === 'ok') setTimeout(ok, 5);
+      if (behaviour === 'out-of-memory') {
+        const remark = 'runtime error: Query ran out of memory in "query" at line 2. It would need at least 32 MB of RAM to continue.';
+        setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ elements: [], remark }) }), 1);
+      }
       if (behaviour === 'slow-ok') setTimeout(ok, 400);
       if (behaviour === 'unreachable') setTimeout(() => reject(new Error('fetch failed: UnexpectedException: Could not connect to the server.')), 1);
       if (behaviour === 'http504') setTimeout(() => resolve({ ok: false, status: 504, json: async () => ({}) }), 1);
@@ -95,6 +99,32 @@ describe('Overpass mirror race', () => {
     }
     const warnings = (console.warn as jest.Mock).mock.calls.map((args) => String(args[0]));
     expect(warnings.some((w) => w.includes('blacklisted'))).toBe(false);
+  });
+
+  it('an "out of memory" answer (HTTP 200, no elements) is never read as "no parking here"', async () => {
+    const { calls } = installFetch({
+      'maps.mail.ru': 'out-of-memory',
+      'overpass.kumi.systems': 'ok',
+      'overpass-api.de': 'slow-ok',
+      'overpass.openstreetmap.ru': 'ok',
+      'lz4.overpass-api.de': 'ok',
+    });
+    const overpass = freshModule();
+    // The broken answer arrives FIRST; the search still returns the parking.
+    await expect(overpass.fetchParkingData(...BBOX)).resolves.toHaveLength(1);
+    // The query was too heavy, the mirror is healthy: it is not blacklisted.
+    calls.splice(0);
+    await overpass.fetchParkingData(...BBOX);
+    expect(calls.map((c) => c.host)).toContain('maps.mail.ru');
+  });
+
+  it('when every mirror runs out of memory the search FAILS instead of finding nothing', async () => {
+    installFetch({
+      'maps.mail.ru': 'out-of-memory', 'overpass.kumi.systems': 'out-of-memory', 'overpass-api.de': 'out-of-memory',
+      'overpass.openstreetmap.ru': 'out-of-memory', 'lz4.overpass-api.de': 'out-of-memory',
+    });
+    const overpass = freshModule();
+    await expect(overpass.fetchParkingData(...BBOX)).rejects.toBeInstanceOf(overpass.OverpassUnavailableError);
   });
 
   it('skips unreachable hosts on the next search', async () => {

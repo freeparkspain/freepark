@@ -1,7 +1,9 @@
 import { BBox, LatLng, OsmParking } from '../../types/parking';
 import { isResolvedFeeInfo } from '../../shared/api/validate';
 
-export const PARKING_CACHE_VERSION = 2 as const;
+// 3: earlier versions could store "area loaded, no parkings" for areas whose
+// request had failed on the server, and dropped customer car parks.
+export const PARKING_CACHE_VERSION = 3 as const;
 export const PARKING_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 /**
  * Live (server / Overpass) parkings kept in the in-memory session cache.

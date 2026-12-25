@@ -5,10 +5,10 @@ import {
   evaluateAtArrival,
   matchesFeeFilter,
 } from '../shared/parking/eligibility';
-import { ResolvedFeeInfo } from '../shared/parking/model';
+import { AccessLevel, ResolvedFeeInfo } from '../shared/parking/model';
 import { buildOsmObservation } from '../shared/parking/osmObservation';
 import { resolveFeeStatus } from '../shared/parking/resolver';
-import { ParkingTone, toneForStatus } from '../constants/feeTheme';
+import { ParkingTone, toneForInfo, toneForStatus } from '../constants/feeTheme';
 import { OsmParking } from '../types/parking';
 
 // ─── Fee status of a parking on the map ───────────────────────────────────────
@@ -53,7 +53,7 @@ export function parkingFeeInfo(parking: OsmParking, nowMs = Date.now()): Resolve
 }
 
 export function parkingTone(parking: OsmParking, nowMs = Date.now()): ParkingTone {
-  return toneForStatus(parkingFeeInfo(parking, nowMs).status);
+  return toneForInfo(parkingFeeInfo(parking, nowMs));
 }
 
 export interface ParkingEvaluationOptions {
@@ -84,6 +84,8 @@ export function parkingMatchesFilter(
 ): boolean {
   if (filter.filter === 'all') return true;
   const { info, evaluation } = evaluateParking(parking, options);
+  // "Free for customers" resolves to `conditional`; it is not free at times.
+  if (filter.filter === 'conditional' && info.access === 'customers') return false;
   return matchesFeeFilter(info, evaluation, filter);
 }
 
@@ -103,8 +105,10 @@ export function relativeAge(iso: string | null, nowMs = Date.now()): string | nu
 
 /** One line naming where the status comes from and how fresh it is. */
 export function sourceLine(info: ResolvedFeeInfo, nowMs = Date.now()): string {
-  const names = [...new Set(info.sources.filter((s) => !s.stale).map((s) => s.sourceName))];
-  const from = names.length > 0 ? names.join(' + ') : 'no current source';
+  // An out-of-date source is still where the data comes from (its age follows).
+  const current = info.sources.filter((s) => !s.stale);
+  const names = [...new Set((current.length > 0 ? current : info.sources).map((s) => s.sourceName))];
+  const from = names.length > 0 ? names.join(' + ') : 'none';
   const verified = relativeAge(info.lastVerifiedAt, nowMs);
   const updated = relativeAge(info.lastUpdatedAt, nowMs);
   if (verified) return `Source: ${from} · verified ${verified}`;
@@ -136,8 +140,16 @@ function clockText(ms: number): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 }
 
-/** Short verdict for "now" / the arrival time, e.g. "Free now, until 20:00". */
-export function verdictLine(evaluation: ArrivalEvaluation): string {
+/**
+ * Short verdict for "now" / the arrival time, e.g. "Free now, until 20:00".
+ * A customer car park (supermarket, shopping centre) always says so first.
+ */
+export function verdictLine(evaluation: ArrivalEvaluation, access?: AccessLevel): string {
+  if (access === 'customers') {
+    if (evaluation.verdict === 'review') return 'Customers only · status disputed';
+    if (evaluation.verdict === 'uncertain') return 'Customers only · fee not known';
+    return 'Customers only';
+  }
   switch (evaluation.verdict) {
     case 'free':
       return evaluation.freeUntilMs ? `Free now, until ${clockText(evaluation.freeUntilMs)}` : 'Free now';

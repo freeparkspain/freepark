@@ -44,6 +44,7 @@ export interface ListQuery {
   filter?:                FeeFilter;
   includeUnverifiedFree?: boolean;
   includeRestricted?:     boolean;
+  includeCustomers?:      boolean;
   arrival?:               Date;
   minStayMinutes?:        number;
   limit?:                 number;
@@ -54,6 +55,7 @@ function listParams(query: ListQuery): string[] {
   if (query.filter) params.push(`filter=${query.filter}`);
   if (query.includeUnverifiedFree) params.push('includeUnverified=true');
   if (query.includeRestricted) params.push('includeRestricted=true');
+  if (query.includeCustomers) params.push('includeCustomers=true');
   if (query.arrival) params.push(`arrival=${encodeURIComponent(query.arrival.toISOString())}`);
   if (query.minStayMinutes !== undefined) params.push(`minStay=${Math.round(query.minStayMinutes)}`);
   if (query.limit !== undefined) params.push(`limit=${Math.round(query.limit)}`);

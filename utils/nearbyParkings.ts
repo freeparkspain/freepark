@@ -46,19 +46,22 @@ export function rankNearbyParkings(
     scored.push({ parking, distance, tone, score });
   }
   scored.sort((a, b) => a.score - b.score);
-  return scored.slice(0, options.maxItems).map(({ parking, distance, tone }) => ({
-    parking,
-    name: parkingDisplayName(parking),
-    kindLabel: parkingKindLabel(parking.tags),
-    distanceMeters: distance,
-    tone,
-    verdict: verdictLine(evaluateParking(parking, options.evaluation).evaluation),
-  }));
+  return scored.slice(0, options.maxItems).map(({ parking, distance, tone }) => {
+    const { info, evaluation } = evaluateParking(parking, options.evaluation);
+    return {
+      parking,
+      name: parkingDisplayName(parking),
+      kindLabel: parkingKindLabel(parking.tags),
+      distanceMeters: distance,
+      tone,
+      verdict: verdictLine(evaluation, info.access),
+    };
+  });
 }
 
 /** Tones to list in the mini legend: present ones, the two greens as one. */
 export function miniLegendTones(tones: Iterable<ParkingTone>): ParkingTone[] {
-  const order: ParkingTone[] = ['likely', 'free', 'conditional', 'unknown', 'paid', 'review'];
+  const order: ParkingTone[] = ['likely', 'free', 'conditional', 'unknown', 'paid', 'review', 'customers'];
   const present = new Set(tones);
   if (present.has('free')) present.delete('likely');
   return order.filter((tone) => present.has(tone));

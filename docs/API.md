@@ -23,7 +23,11 @@ successful import.
 ## `GET /parking/nearby`
 
 `lat, lon, radius=800, arrival (ISO, ≤ 7 days ahead), filter=all|free|conditional|paid,
-includeUnverified=false, includeRestricted=false, minStay=60, limit=100`
+includeUnverified=false, includeRestricted=false, includeCustomers=false,
+minStay=60, limit=100`
+
+`includeCustomers=true` adds customers-only car parks (`fee.access = customers`,
+verdict never `free`); `includeRestricted=true` adds every restricted one.
 
 Nearest first. Each item has `fee` (full `ResolvedFeeInfo` with sources),
 `evaluation` (verdict for `arrival`), `distanceMeters`, `why`.

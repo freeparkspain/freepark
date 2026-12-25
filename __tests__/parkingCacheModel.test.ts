@@ -2,6 +2,7 @@ import { OsmParking } from '../types/parking';
 import {
   MAX_PERSISTED_PARKINGS,
   PARKING_CACHE_TTL_MS,
+  PARKING_CACHE_VERSION,
   compactCoverage,
   coveredFraction,
   decodeParkingCache,
@@ -48,7 +49,7 @@ describe('parking cache validation', () => {
   });
 
   it('drops syntactically valid but schema-invalid persisted data', () => {
-    const decoded = decodeParkingCache(JSON.stringify({ version: 2, savedAt: NOW, entries: [{ parking: { id: 'x' }, updatedAt: NOW }], coverage: [] }), NOW);
+    const decoded = decodeParkingCache(JSON.stringify({ version: PARKING_CACHE_VERSION, savedAt: NOW, entries: [{ parking: { id: 'x' }, updatedAt: NOW }], coverage: [] }), NOW);
     expect(decoded.snapshot.entries).toEqual([]);
     expect(decoded.needsRewrite).toBe(true);
   });
@@ -56,7 +57,7 @@ describe('parking cache validation', () => {
   it('expires parking entries and exact coverage by TTL', () => {
     const stale = NOW - PARKING_CACHE_TTL_MS - 1;
     const raw = JSON.stringify({
-      version: 2,
+      version: PARKING_CACHE_VERSION,
       savedAt: stale,
       entries: [{ parking: parking('w1'), updatedAt: stale }],
       coverage: [{ bounds: { south: 0, west: 0, north: 1, east: 1 }, fetchedAt: stale }],

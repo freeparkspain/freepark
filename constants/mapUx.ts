@@ -2,6 +2,9 @@
 
 /** Parkings load by themselves once the map settles at/above this zoom. */
 export const AUTO_SEARCH_MIN_ZOOM = 14;
+/** Further out (down to this zoom) the parkings stored in the app appear by
+ *  themselves, grouped in clusters — without a request to a public server. */
+export const AUTO_STORED_MIN_ZOOM = 12;
 /** Quiet time after the map settles before an automatic search starts. */
 export const AUTO_SEARCH_DEBOUNCE_MS = 900;
 /** Zoom-to-me on start: ~zoom 15.5 (street level, zones visible). */
@@ -44,6 +47,7 @@ export const NEARBY_TONE_PENALTY_M = {
   unknown:     200,
   review:      400,
   paid:        500,
+  customers:   300,
 } as const;
 
 /** Camera for a chosen address / pin (≈ street level) and for a parking. */

@@ -24,6 +24,17 @@ export function isOverpassEnvelope(json: unknown): json is { elements: unknown[]
     && Array.isArray((json as { elements?: unknown }).elements);
 }
 
+/**
+ * Overpass answers HTTP 200 even when a query ran out of memory or time: the
+ * `remark` says so and `elements` is empty or cut short. Such an answer must
+ * never be read as "there is no parking here". Returns the remark, else null.
+ */
+export function overpassRuntimeError(json: unknown): string | null {
+  if (typeof json !== 'object' || json === null) return null;
+  const remark = (json as { remark?: unknown }).remark;
+  return typeof remark === 'string' && /error|timed out|out of memory/i.test(remark) ? remark : null;
+}
+
 export function parseTags(value: unknown): Record<string, string> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
   return Object.fromEntries(

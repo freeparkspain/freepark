@@ -45,6 +45,13 @@ def node_selected(tags):
     return tags.get('amenity') == 'parking' or tags.get('parking') in ('street_side', 'lane')
 
 
+def entrance_selected(tags):
+    # Kept for the app's shared rule (shared/osm/entrances.ts), which decides
+    # which entrances stand for a public garage. Private doors are left out.
+    return tags.get('amenity') == 'parking_entrance' and not any(
+        tags.get(key) in ('no', 'private') for key in ('access', 'vehicle', 'motor_vehicle'))
+
+
 def way_selected(tags):
     if node_selected(tags):
         return True
@@ -100,7 +107,7 @@ def main():
                 .with_locations()
                 .with_filter(osmium.filter.KeyFilter('amenity', 'parking', 'highway'))):
         if obj.is_node():
-            if node_selected(obj.tags) and obj.location.valid() and inside(bbox, obj.location.lat, obj.location.lon):
+            if (node_selected(obj.tags) or entrance_selected(obj.tags)) and obj.location.valid() and inside(bbox, obj.location.lat, obj.location.lon):
                 elements.append({'type': 'node', 'id': obj.id, **point(obj.location.lat, obj.location.lon),
                                  'tags': kept_tags(obj.tags)})
         elif obj.is_way() and way_selected(obj.tags):

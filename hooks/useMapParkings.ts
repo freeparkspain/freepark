@@ -641,6 +641,20 @@ export const useMapParkings = () => {
     })();
   }, []);
 
+  /**
+   * Zoomed-out views: show the parkings that ship with the app, no request.
+   * Returns false where the bundle has none (the map must then not claim that
+   * the area was searched).
+   */
+  const showStoredForRegion = useCallback((region: Region): boolean => {
+    const bbox = regionToBBox(region);
+    const snapshot = getBundledSnapshot();
+    if (!snapshot || snapshotParkingsIn(snapshot, bbox).items.length === 0) return false;
+    const merged = mergeBundledArea(bbox);
+    if (merged && merged.changed > 0) setParkings(Array.from(allParkings.values()));
+    return true;
+  }, []);
+
   // ── On-demand zone geometry (batched) ─────────────────────────────────────
   // MapScreen calls this with the ids of the zones currently on screen once
   // the camera is close enough to show outlines. Debounced so rapid pans only
@@ -728,5 +742,7 @@ export const useMapParkings = () => {
     }, GEOMETRY_DEBOUNCE_MS);
   }, []);
 
-  return { parkings, loading, zoneGeometryLoading, fetchError, dataNotice, loadForRegion, loadZoneGeometry };
+  return {
+    parkings, loading, zoneGeometryLoading, fetchError, dataNotice, loadForRegion, showStoredForRegion, loadZoneGeometry,
+  };
 };

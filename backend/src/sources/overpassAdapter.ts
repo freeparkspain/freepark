@@ -1,6 +1,7 @@
 import { CityConfig } from '../../../shared/cities';
 import { GeoBBox, GeoPoint } from '../../../shared/geo';
-import { ParsedOsmElement, isOverpassEnvelope, parseOsmElement } from '../../../shared/osm/elements';
+import { ParsedOsmElement, isOverpassEnvelope, overpassRuntimeError, parseOsmElement } from '../../../shared/osm/elements';
+import { standaloneGarageEntrances } from '../../../shared/osm/entrances';
 import { classifyOsmTags } from '../../../shared/parking/osmClassifier';
 import { OSM_SOURCE, osmElementUrl } from '../../../shared/parking/osmObservation';
 import { distanceToShape, toGeoJsonGeometry } from './geometry';
@@ -142,9 +143,9 @@ export class OverpassAdapter implements SourceAdapter {
         });
         const json: unknown = JSON.parse(text);
         if (!isOverpassEnvelope(json)) throw new HttpError('Overpass returned no elements array', null, true);
-        const remark = (json as { remark?: unknown }).remark;
         // A runtime-error remark means the result is TRUNCATED — never treat as complete.
-        if (typeof remark === 'string' && /error|timed out|out of memory/i.test(remark)) {
+        const remark = overpassRuntimeError(json);
+        if (remark) {
           throw new HttpError(`Overpass runtime error: ${remark.slice(0, 200)}`, null, true);
         }
         return json;
@@ -161,7 +162,7 @@ export class OverpassAdapter implements SourceAdapter {
     const tiles = buildCityTiles(city.bbox, this.options.tileDegrees);
     const sleep = this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const parsedById = new Map<string, ParsedOsmElement>();
-    const entrances = new Map<string, GeoPoint>();
+    const entrances = new Map<string, ParsedOsmElement>();
     const rejected: RejectedRecord[] = [];
     const warnings: string[] = [];
     let failedTiles = 0;
@@ -185,7 +186,7 @@ export class OverpassAdapter implements SourceAdapter {
           continue;
         }
         if (parsed.tags.amenity === 'parking_entrance') {
-          if (parsed.type === 'node' && isDrivableEntrance(parsed.tags)) entrances.set(parsed.osmId, parsed.position);
+          if (parsed.type === 'node' && isDrivableEntrance(parsed.tags)) entrances.set(parsed.osmId, parsed);
           continue;
         }
         parsedById.set(parsed.osmId, parsed);
@@ -193,8 +194,17 @@ export class OverpassAdapter implements SourceAdapter {
       context.logger.info({ source: 'osm', city: city.id, tile: index + 1, tiles: tiles.length, elements: elements.length }, 'overpass tile imported');
     }
 
+    // Garages mapped only by their entrance become parkings of their own — not
+    // after a failed tile: the garage itself may be on the missing one.
+    const garages = failedTiles === 0
+      ? standaloneGarageEntrances([...entrances.values()], [...parsedById.values()]) : [];
+    for (const garage of garages) {
+      parsedById.set(garage.osmId, garage);
+      entrances.delete(garage.osmId);
+    }
+
     const records = [...parsedById.values()].map((element) => toRecord(element, context.nowMs));
-    attachEntrances(records, [...parsedById.values()], [...entrances.values()]);
+    attachEntrances(records, [...parsedById.values()], [...entrances.values()].map((entrance) => entrance.position));
 
     return {
       records,

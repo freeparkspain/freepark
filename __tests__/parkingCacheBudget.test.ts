@@ -1,4 +1,4 @@
-import { decodeParkingCache, encodeParkingCache, MAX_CACHE_JSON_CHARS, ParkingCacheEntry } from '../services/cache/parkingCacheModel';
+import { decodeParkingCache, encodeParkingCache, MAX_CACHE_JSON_CHARS, PARKING_CACHE_VERSION, ParkingCacheEntry } from '../services/cache/parkingCacheModel';
 import { classifyOsmTags } from '../shared/parking/osmClassifier';
 import { buildOsmObservation } from '../shared/parking/osmObservation';
 import { resolveFeeStatus } from '../shared/parking/resolver';
@@ -44,7 +44,7 @@ describe('persisted cache budget with server fee details', () => {
   it('a corrupt cached fee drops that entry instead of reaching the UI', () => {
     const good = heavyParking(1);
     const bad = { ...heavyParking(2), fee: { status: 'free-ish' } };
-    const json = JSON.stringify({ version: 2, savedAt: NOW, coverage: [], entries: [
+    const json = JSON.stringify({ version: PARKING_CACHE_VERSION, savedAt: NOW, coverage: [], entries: [
       { parking: good, updatedAt: NOW }, { parking: bad, updatedAt: NOW },
     ] });
     const decoded = decodeParkingCache(json, NOW);

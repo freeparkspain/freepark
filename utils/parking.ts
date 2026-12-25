@@ -25,10 +25,15 @@ export function isFreeParking(tags: Record<string, string>): boolean {
   return parkingFeeStatus(tags) === 'free';
 }
 
+function vehicleAccess(tags: Record<string, string>): string | undefined {
+  return (tags.motor_vehicle ?? tags.vehicle ?? tags.access)?.toLowerCase();
+}
+
+/** Not on the map at all: an ordinary driver can never park there. Customer
+ *  car parks are shown (labelled "Customers only"). */
 export function isRestrictedParking(tags: Record<string, string>): boolean {
-  const access = (tags.motor_vehicle ?? tags.vehicle ?? tags.access)?.toLowerCase();
-  return access === 'no' || access === 'private' || access === 'customers'
-    || access === 'permit' || access === 'residents';
+  const access = vehicleAccess(tags);
+  return access === 'no' || access === 'private' || access === 'permit' || access === 'residents';
 }
 
 /** Display name for a parking spot, preferring English, falling back to a label. */

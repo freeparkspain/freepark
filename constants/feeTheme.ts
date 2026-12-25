@@ -1,12 +1,13 @@
 // ─── Fee status visual language (pure — no react-native imports) ─────────────
 // Blue = a parking whose fee is not known (the plain "P" colour — most Málaga
 // parkings), green = free (dark when verified, lighter when unverified),
-// purple = free at some times, orange = paid, amber = disputed. Unknown never
+// purple = free at some times, orange = paid, amber = disputed, magenta = only
+// for a shop's customers. Unknown never
 // looks like free: the colours differ and the label always says "Fee unknown".
 
-import { FeeStatus } from '../shared/parking/model';
+import { AccessLevel, FeeStatus } from '../shared/parking/model';
 
-export type ParkingTone = 'free' | 'likely' | 'conditional' | 'paid' | 'unknown' | 'review';
+export type ParkingTone = 'free' | 'likely' | 'conditional' | 'paid' | 'unknown' | 'review' | 'customers';
 
 export interface ToneStyle {
   accent: string;
@@ -49,6 +50,12 @@ export const TONE_STYLES: Readonly<Record<ParkingTone, ToneStyle>> = {
     accent: '#D97706', deep: '#B45309', fill: 'rgba(217,119,6,0.20)', selectedFill: 'rgba(217,119,6,0.34)',
     glyph: '!', label: 'Needs review', badgeBg: '#FEF3C7', badgeText: '#92400E',
   },
+  // Free of charge, but only for the customers of a shop. Its own colour: grey
+  // reads as "disabled" on the map, and green / purple would promise "free".
+  customers: {
+    accent: '#BE185D', deep: '#9D174D', fill: 'rgba(190,24,93,0.16)', selectedFill: 'rgba(190,24,93,0.30)',
+    glyph: 'P', label: 'Customers only', badgeBg: '#FCE7F3', badgeText: '#9D174D',
+  },
 };
 
 export function toneForStatus(status: FeeStatus): ParkingTone {
@@ -60,6 +67,17 @@ export function toneForStatus(status: FeeStatus): ParkingTone {
     case 'needs_review':   return 'review';
     default:               return 'unknown';
   }
+}
+
+/**
+ * Tone of a resolved parking. A car park that is free ONLY for a shop's
+ * customers must not look free (nor "free at times") to everybody else. Paid,
+ * unknown and disputed ones keep their own colour.
+ */
+export function toneForInfo(info: { status: FeeStatus; access: AccessLevel }): ParkingTone {
+  const tone = toneForStatus(info.status);
+  return info.access === 'customers' && (tone === 'free' || tone === 'likely' || tone === 'conditional')
+    ? 'customers' : tone;
 }
 
 export const FEE_FILTER_LABELS = {
@@ -93,6 +111,11 @@ export const TONE_EXPLANATIONS: Readonly<Record<ParkingTone, ToneExplanation>> =
     text: 'Sources disagree.',
     caution: 'We cannot say if it is free. Check the signs.',
   },
+  customers: {
+    title: 'Customers only',
+    text: 'Car park of a shop or business.',
+    caution: 'Only for its customers — check the signs.',
+  },
 };
 
 /** A confirmed-free record whose confirmation no longer counts (stale or
@@ -101,7 +124,7 @@ export const EXPIRED_CONFIRMATION_EXPLANATION =
   'It was confirmed, but the confirmation has expired. Check the signs.';
 
 /** Legend order: free first, then the less certain and the paid ones. */
-export const TONE_ORDER: readonly ParkingTone[] = ['free', 'likely', 'conditional', 'paid', 'unknown', 'review'];
+export const TONE_ORDER: readonly ParkingTone[] = ['free', 'likely', 'conditional', 'paid', 'unknown', 'review', 'customers'];
 
 /** One-word filter names for the pill next to the search field (full names
  *  in the filter menu and in accessibility labels). */

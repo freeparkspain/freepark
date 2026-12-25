@@ -1,6 +1,7 @@
 import { ParkingDto } from '../../shared/api/contract';
 import { GeoPoint, bboxAround, cumulativePathDistances, distanceMeters, projectOntoPath } from '../../shared/geo';
 import { FeeFilterOptions, matchesFeeFilter } from '../../shared/parking/eligibility';
+import { isRestrictedAccess } from '../../shared/parking/model';
 import { estimateDriveSeconds } from '../../shared/parking/ranking';
 import { encodePolyline } from '../../shared/polyline';
 import { TripParkingConfig } from '../../constants/tripParking';
@@ -178,6 +179,8 @@ export class LocalCandidateSource implements TripCandidateSource {
         arrivalMs: query.departureMs + driveSeconds * 1_000,
         minStayMinutes: query.minStayMinutes,
       });
+      // Never suggest a car park that is not open to everybody.
+      if (isRestrictedAccess(info.access)) continue;
       if (!matchesFeeFilter(info, evaluation, query.filter)) continue;
 
       parkings.set(parking.id, parking);

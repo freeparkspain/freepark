@@ -43,7 +43,8 @@ describe('selected parking access context', () => {
     const selected = parking();
     const query = buildParkingAccessQuery(selected);
 
-    expect(query).toContain('[timeout:10][maxsize:500000]');
+    // Bounded, but far above the 500 kB that made mirrors answer "out of memory".
+    expect(query).toContain('[timeout:10][maxsize:64000000]');
     expect(query).toContain('node["amenity"="parking_entrance"]');
     expect(query).toContain('(around:50,36.72,-4.42)');
     expect(query).toContain('way["highway"="service"]');

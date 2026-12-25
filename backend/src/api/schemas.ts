@@ -16,6 +16,7 @@ const commonQuery = {
   filter: z.enum(FEE_FILTERS).default('all'),
   includeUnverified: booleanFlag.default(false),
   includeRestricted: booleanFlag.default(false),
+  includeCustomers: booleanFlag.default(false),
   minStay: z.coerce.number().int().min(0).max(API_LIMITS.maxMinStayMinutes).default(60),
   limit: z.coerce.number().int().min(1).max(API_LIMITS.maxResults).default(API_LIMITS.defaultResults),
 };

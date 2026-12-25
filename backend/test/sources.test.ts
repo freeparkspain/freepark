@@ -179,6 +179,30 @@ describe('Overpass adapter', () => {
     expect(result.warnings[0]).toMatch(/runtime error/);
   });
 
+  it('a public garage mapped only by its entrance becomes a record; a bare door does not', async () => {
+    const at = (id: number, metersNorth: number, tags: Record<string, string>) => {
+      const position = offset(CENTER, metersNorth, 0);
+      return { type: 'node', id, lat: position.latitude, lon: position.longitude, tags };
+    };
+    const elements = [
+      at(1, 0, { amenity: 'parking', parking: 'underground', name: 'Centro' }),
+      at(2, 20, { amenity: 'parking_entrance', fee: 'yes' }),
+      at(3, 500, { amenity: 'parking_entrance', name: 'Muelle Uno' }),
+      at(4, 1_000, { amenity: 'parking_entrance' }),
+      at(5, 1_500, { amenity: 'parking_entrance', name: 'Vecinos', access: 'private' }),
+    ];
+    const responses = Array.from({ length: 6 }, (_, tile) =>
+      new Response(JSON.stringify({ elements: tile === 0 ? elements : [] }), { status: 200 }));
+    const { fetchImpl } = scripted(responses);
+    const adapter = new OverpassAdapter({ urls: ['https://overpass.test/api'], userAgent: 'test-agent/1', tileDegrees: 0.08, delayMs: 0, fetchImpl, sleep: noSleep }, ['malaga']);
+    const { records } = await adapter.fetchCity(MALAGA, context);
+    expect(records.map((r) => r.externalId).sort()).toEqual(['n1', 'n3']);
+    // No fee tag on the entrance → the fee stays unknown.
+    expect(records.find((r) => r.externalId === 'n3')!.claim.claim).toBe('unknown');
+    // The first garage keeps its own mapped entrance.
+    expect(records.find((r) => r.externalId === 'n1')!.entrance).not.toBeNull();
+  });
+
   it('links a mapped vehicle entrance to the nearest parking shape', () => {
     const garage = osmRecord('w5', CENTER, { parking: 'underground' });
     const street = osmRecord('w6', offset(CENTER, 5, 0), {}, { kind: 'street' });

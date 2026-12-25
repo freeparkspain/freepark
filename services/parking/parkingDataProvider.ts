@@ -68,7 +68,10 @@ export class BackendParkingDataProvider implements ParkingDataProvider {
   constructor(private readonly api: FreeParkApi = freeParkApi) {}
 
   async loadViewport(bounds: BBox, signal?: AbortSignal): Promise<ViewportResult> {
-    const response = await this.api.searchBbox(bounds, { filter: 'all', limit: API_VIEWPORT_LIMIT }, signal);
+    // Customer car parks are shown (labelled); other restricted ones are not.
+    const response = await this.api.searchBbox(
+      bounds, { filter: 'all', limit: API_VIEWPORT_LIMIT, includeCustomers: true }, signal,
+    );
     const fetchedAt = Date.now();
     return {
       items: response.items.map((dto) => dtoToParking(dto, fetchedAt)),
