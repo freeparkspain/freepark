@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 // ─── GPS health during navigation (pure) ──────────────────────────────────────
 
 export type GpsStatus = 'ok' | 'weak' | 'lost';
@@ -208,10 +210,10 @@ export interface GpsVoiceEvent {
  */
 export function gpsVoiceEvent(update: GpsStatusUpdate, lostCooldownMs: number): GpsVoiceEvent | null {
   if (update.speak === 'lost') {
-    return { key: 'gps-lost', text: 'GPS signal lost. Guidance continues when it returns', cooldownMs: lostCooldownMs };
+    return { key: 'gps-lost', text: t('GPS signal lost. Guidance continues when it returns'), cooldownMs: lostCooldownMs };
   }
   if (update.speak === 'restored') {
-    return { key: 'gps-restored', text: 'GPS signal restored', cooldownMs: 0 };
+    return { key: 'gps-restored', text: t('GPS signal restored'), cooldownMs: 0 };
   }
   return null;
 }

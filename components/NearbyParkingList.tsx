@@ -7,7 +7,8 @@ import { NEARBY_LIST_HEIGHT } from '../constants/mapUx';
 import {
   CONTROL_GAP, MAX_FONT_SCALE_BODY, SCREEN_GUTTER, SMALL_BUTTON_HEIGHT, SMALL_BUTTON_RADIUS,
 } from '../constants/ui';
-import { formatDistanceEn } from '../navigation/format';
+import { formatDistance } from '../navigation/format';
+import { TextKey, t } from '../i18n';
 import { AppIcon } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 
@@ -43,7 +44,7 @@ const CLOSE_HIT_SLOP = 10;
 const LEGEND_HIT_SLOP = 12;
 
 // Mini legend words (free + unverified free share the green family).
-const LEGEND_WORDS: Record<ParkingTone, string> = {
+const LEGEND_WORDS: Record<ParkingTone, TextKey> = {
   free: 'Free',
   likely: 'Free',
   conditional: 'At times',
@@ -52,7 +53,6 @@ const LEGEND_WORDS: Record<ParkingTone, string> = {
   review: 'Disputed',
   customers: 'Customers only',
 };
-
 
 // ─── NearbyParkingList ────────────────────────────────────────────────────────
 // "Parking near me" while driving (on demand, from the "P Parking" button): the
@@ -74,7 +74,9 @@ const Card = memo(({ item, goLabel, onSelect, onGo }: CardProps) => {
       activeOpacity={0.85}
       onPress={() => onSelect(item.parking)}
       accessibilityRole="button"
-      accessibilityLabel={`${item.name}, ${formatDistanceEn(item.distanceMeters)}, ${tone.label}, ${item.verdict}. Show on map`}
+      accessibilityLabel={t('{details}. Show on map', {
+        details: [item.name, formatDistance(item.distanceMeters), t(tone.label), item.verdict].join(', '),
+      })}
     >
       <View style={styles.row}>
         <View style={[styles.badge, { backgroundColor: tone.accent }]}>
@@ -82,15 +84,17 @@ const Card = memo(({ item, goLabel, onSelect, onGo }: CardProps) => {
         </View>
         <View style={styles.textCol}>
           <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>{item.name}</Text>
-          <Text style={styles.meta} numberOfLines={1} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
-            {formatDistanceEn(item.distanceMeters)} · {item.kindLabel}
-          </Text>
+          <ButtonLabel style={styles.meta} fit>
+            {/* A parking without a name is called by its type: don't say it twice. */}
+            {formatDistance(item.distanceMeters)}{item.kindLabel === item.name ? '' : ` · ${item.kindLabel}`}
+          </ButtonLabel>
         </View>
       </View>
       <View style={styles.row}>
         <View style={styles.textCol}>
-          <Text style={[styles.status, { color: tone.badgeText }]} numberOfLines={1} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
-            {tone.label}
+          {/* Two lines: cutting it could hide "not verified". */}
+          <Text style={[styles.status, { color: tone.badgeText }]} numberOfLines={2} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
+            {t(tone.label)}
           </Text>
           <Text style={styles.verdict} numberOfLines={2} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>{item.verdict}</Text>
         </View>
@@ -111,7 +115,7 @@ const Card = memo(({ item, goLabel, onSelect, onGo }: CardProps) => {
 Card.displayName = 'NearbyParkingCard';
 
 export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
-  items, title, loading, bottom, onSelect, onGo, goLabel = 'Go', legend, onLegendPress, onClose, onHeightChange, emptyText,
+  items, title, loading, bottom, onSelect, onGo, goLabel = t('Drive'), legend, onLegendPress, onClose, onHeightChange, emptyText,
 }) => {
   const { width: windowWidth } = useWindowDimensions();
   const showLegendWords = windowWidth >= LEGEND_WORDS_MIN_WIDTH;
@@ -124,10 +128,10 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
       >
         {loading && <ActivityIndicator size="small" color="#0A67D8" />}
         <Text style={styles.pillText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-          {loading ? 'Loading parkings…' : emptyText}
+          {loading ? t('Loading parkings…') : emptyText}
         </Text>
         {onClose && (
-          <TouchableOpacity onPress={onClose} hitSlop={CLOSE_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close">
+          <TouchableOpacity onPress={onClose} hitSlop={CLOSE_HIT_SLOP} accessibilityRole="button" accessibilityLabel={t('Close')}>
             <AppIcon name="close" size={18} color="#64748B" />
           </TouchableOpacity>
         )}
@@ -143,7 +147,7 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
       <View style={styles.headerRow} pointerEvents="box-none">
         <Text style={styles.heading} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
           {title} · {items.length}
-          {loading ? '  · updating…' : ''}
+          {loading ? `  · ${t('updating…')}` : ''}
         </Text>
         {legend && legend.length > 0 && (
           <TouchableOpacity
@@ -152,12 +156,12 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
             disabled={!onLegendPress}
             hitSlop={LEGEND_HIT_SLOP}
             accessibilityRole="button"
-            accessibilityLabel="What the colours mean"
+            accessibilityLabel={t('What the colours mean')}
           >
             {legend.map((tone) => (
               <View key={tone} style={styles.legendItem}>
                 <View style={[styles.legendDot, { backgroundColor: TONE_STYLES[tone].accent }]} />
-                {showLegendWords && <ButtonLabel style={styles.legendText}>{LEGEND_WORDS[tone]}</ButtonLabel>}
+                {showLegendWords && <ButtonLabel style={styles.legendText}>{t(LEGEND_WORDS[tone])}</ButtonLabel>}
               </View>
             ))}
             {onLegendPress && <AppIcon name="information-circle-outline" size={14} color="#64748B" />}
@@ -169,7 +173,7 @@ export const NearbyParkingList: React.FC<NearbyParkingListProps> = ({
             onPress={onClose}
             hitSlop={CLOSE_HIT_SLOP}
             accessibilityRole="button"
-            accessibilityLabel="Close"
+            accessibilityLabel={t('Close')}
           >
             <AppIcon name="close" size={18} color="#334155" />
           </TouchableOpacity>

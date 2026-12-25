@@ -16,27 +16,27 @@ describe('stay length', () => {
 
 describe('details screen dates', () => {
   it('past dates: relative age first, then the day', () => {
-    expect(ageWithDate('2026-12-02T08:00:00Z', NOW)).toBe('3 days ago (2026-12-02)');
+    expect(ageWithDate('2026-12-02T08:00:00Z', NOW)).toBe('3 days ago (2 Dec 2026)');
     expect(ageWithDate(null, NOW)).toBeNull();
     expect(ageWithDate('not a date', NOW)).toBeNull();
     expect(isoDay('2026-12-02T08:00:00Z')).toBe('2026-12-02');
   });
 
   it('due dates count forward, and say when they are overdue', () => {
-    expect(dueWithDate('2026-12-17T12:00:00Z', NOW)).toBe('in 12 days (2026-12-17)');
-    expect(dueWithDate('2026-12-06T13:00:00Z', NOW)).toBe('tomorrow (2026-12-06)');
-    expect(dueWithDate('2026-12-05T18:00:00Z', NOW)).toBe('today (2026-12-05)');
-    expect(dueWithDate('2026-11-30T12:00:00Z', NOW)).toBe('overdue since 2026-11-30');
+    expect(dueWithDate('2026-12-17T12:00:00Z', NOW)).toBe('in 12 days (17 Dec 2026)');
+    expect(dueWithDate('2026-12-06T13:00:00Z', NOW)).toBe('tomorrow (6 Dec 2026)');
+    expect(dueWithDate('2026-12-05T18:00:00Z', NOW)).toBe('today (5 Dec 2026)');
+    expect(dueWithDate('2026-11-30T12:00:00Z', NOW)).toBe('overdue since 30 Nov 2026');
     expect(dueWithDate(null, NOW)).toBeNull();
   });
 
   it('counts calendar days, consistent with the date shown', () => {
     // 13 h ahead but on the next calendar day.
-    expect(dueWithDate('2026-12-06T01:00:00Z', NOW)).toBe('tomorrow (2026-12-06)');
+    expect(dueWithDate('2026-12-06T01:00:00Z', NOW)).toBe('tomorrow (6 Dec 2026)');
     // 37 h ahead: two calendar days away.
-    expect(dueWithDate('2026-12-07T01:00:00Z', NOW)).toBe('in 2 days (2026-12-07)');
+    expect(dueWithDate('2026-12-07T01:00:00Z', NOW)).toBe('in 2 days (7 Dec 2026)');
     // Earlier today: already past.
-    expect(dueWithDate('2026-12-05T08:00:00Z', NOW)).toBe('overdue since 2026-12-05');
+    expect(dueWithDate('2026-12-05T08:00:00Z', NOW)).toBe('overdue since 5 Dec 2026');
   });
 });
 

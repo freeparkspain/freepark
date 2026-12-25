@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { LatLng } from '../types/parking';
@@ -129,7 +130,7 @@ export function useNavigation(deps?: {
   const lastAcceptedRef     = useRef<LocationSample | null>(null);
   // Where the car was last matched along the route (follows it backwards too).
   const anchorRef           = useRef(0);
-  const arrivalMessageRef   = useRef('You have arrived at your destination');
+  const arrivalMessageRef   = useRef(t('You have arrived at your destination'));
   // Driving against the route (U-turn): debounced per sample, reset per route.
   const wrongWayRef         = useRef(new WrongWayDetector(WRONG_WAY_CONFIG));
 
@@ -150,7 +151,7 @@ export function useNavigation(deps?: {
     const upcoming = progress.upcomingStep;
     return {
       kind: 'navigating',
-      currentInstruction:           upcoming?.instruction ?? 'Follow the route',
+      currentInstruction:           upcoming?.instruction ?? t('Follow the route'),
       streetName:                   upcoming?.streetName ?? null,
       distanceToNextManeuverMeters: progress.distanceToNextManeuverMeters,
       remainingDistanceMeters:      progress.remainingDistanceMeters,
@@ -237,11 +238,11 @@ export function useNavigation(deps?: {
         !sessionGuardRef.current.isCurrent(sessionId)
       ) return;
       applyRoute(fresh);
-      voiceRef.current.announceNow('Route recalculated');
+      voiceRef.current.announceNow(t('Route recalculated'));
     } catch (err) {
       // Aborted (superseded) or failed — keep guiding on the existing route.
       if (err instanceof Error && err.name === 'AbortError') return;
-      voiceRef.current.announceEvent('reroute-failed', 'Could not recalculate the route');
+      voiceRef.current.announceEvent('reroute-failed', t('Could not recalculate the route'));
     } finally {
       if (sessionGuardRef.current.isCurrent(sessionId)) {
         if (routeAbortRef.current === ctrl) routeAbortRef.current = null;
@@ -356,7 +357,7 @@ export function useNavigation(deps?: {
       sessionGuardRef.current.adoptWatch(sessionId, stopWatch);
     } catch {
       onLocationError(
-        new NavigationError('Could not start live location tracking', true),
+        new NavigationError(t('Could not start live location tracking'), true),
         sessionId,
       );
     }
@@ -394,7 +395,7 @@ export function useNavigation(deps?: {
     if (!granted) {
       activeRef.current = false;
       sessionGuardRef.current.complete(sessionId);
-      apply({ kind: 'error', message: 'Location access is off for FreePark. Allow it in Settings', recoverable: true, reason: 'permission' });
+      apply({ kind: 'error', message: t('Location access is off for FreePark. Allow it in Settings'), recoverable: true, reason: 'permission' });
       return;
     }
 
@@ -408,8 +409,8 @@ export function useNavigation(deps?: {
       activeRef.current = false;
       sessionGuardRef.current.complete(sessionId);
       apply(servicesOn
-        ? { kind: 'error', message: 'Could not determine your location. Move to open sky and retry', recoverable: true, reason: 'no_fix' }
-        : { kind: 'error', message: 'Location services are off. Turn them on in Settings', recoverable: true, reason: 'location_off' });
+        ? { kind: 'error', message: t('Could not determine your location. Move to open sky and retry'), recoverable: true, reason: 'no_fix' }
+        : { kind: 'error', message: t('Location services are off. Turn them on in Settings'), recoverable: true, reason: 'location_off' });
       return;
     }
     setLocation(current);
@@ -437,7 +438,7 @@ export function useNavigation(deps?: {
         ) return;
         activeRef.current = false;
         sessionGuardRef.current.complete(sessionId);
-        const message = err instanceof NavigationError ? err.message : 'Could not build the route';
+        const message = err instanceof NavigationError ? err.message : t('Could not build the route');
         const recoverable = err instanceof NavigationError ? err.recoverable : true;
         apply({ kind: 'error', message, recoverable });
         return;
@@ -458,7 +459,7 @@ export function useNavigation(deps?: {
     // (possibly two, with the heading fallback) must not count as GPS silence.
     gpsMonitorRef.current.start(Date.now(), current.accuracyMeters);
     apply(buildNavigating(progress));
-    voiceRef.current.announceEvent('nav-start', 'Navigation started', { cooldownMs: 5_000 });
+    voiceRef.current.announceEvent('nav-start', t('Navigation started'), { cooldownMs: 5_000 });
 
     await startWatching(sessionId);
   }, [apply, applyRoute, buildNavigating, config, startWatching, teardown]);
@@ -499,12 +500,12 @@ export function useNavigation(deps?: {
       setDestination(dest);
       rerouteRef.current?.reset();
       applyRoute(fresh);
-      voiceRef.current.announceNow('Heading to the selected parking');
+      voiceRef.current.announceNow(t('Heading to the selected parking'));
       return true;
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return false;
       destinationRef.current = previous;
-      voiceRef.current.announceEvent('retarget-failed', 'Could not build a route to that parking');
+      voiceRef.current.announceEvent('retarget-failed', t('Could not build a route to that parking'));
       return false;
     } finally {
       if (sessionGuardRef.current.isCurrent(sessionId)) {

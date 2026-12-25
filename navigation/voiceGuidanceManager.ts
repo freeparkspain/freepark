@@ -1,11 +1,13 @@
 import * as Speech from 'expo-speech';
 import { VOICE_IMMEDIATE_DISTANCE_M, VOICE_LOOKAHEAD_SECONDS } from '../constants/navigation';
-import { formatDistanceEn } from './format';
+import { Language, getLanguage, t } from '../i18n';
+import { LANGUAGE_TAGS, VOICE_TAGS } from '../i18n/languages';
+import { spokenDistance } from './format';
 import { AnnouncementThrottle, ThrottleOptions } from './announcementThrottle';
 import { VOICE_EVENT_CONFIG } from '../constants/tripParking';
 
 // ─── VoiceGuidanceManager ─────────────────────────────────────────────────────
-// Speaks staged English prompts for the upcoming maneuver and remembers what it
+// Speaks staged prompts in the app's language for the upcoming maneuver and remembers what it
 // has already said so nothing repeats. Four stages per maneuver:
 //   role 0 — early warning (distance scales with speed, min ~500 m)
 //   role 1 — ~200 m
@@ -14,13 +16,11 @@ import { VOICE_EVENT_CONFIG } from '../constants/tripParking';
 // Only the bracket the driver is currently inside is spoken, so when maneuvers
 // are close together the far stages are naturally skipped (never four in a row).
 //
-// TTS language: prefers en-US, then en-GB, then any English voice; if the device
-// has no English voice the manager degrades silently (UI text still shows).
+// TTS voice: the best one the phone has for the app's language (VOICE_TAGS),
+// looked up again when the language changes. Without such a voice the phone's
+// own default for that language speaks; if TTS fails, the UI text still shows.
 
 type Stage = { role: number; text: string };
-
-// Preference order for the spoken language (BCP-47), per the spec.
-const PREFERRED_LANGS = ['en-US', 'en-GB', 'en'];
 
 export class VoiceGuidanceManager {
   /** Session mute (the speaker button in the trip bar). */
@@ -29,16 +29,17 @@ export class VoiceGuidanceManager {
   private enabled = true;
   private readonly throttle = new AnnouncementThrottle();
   private available = true;
-  private language = 'en-US';
+  private language: string = LANGUAGE_TAGS.en;
   private voiceId: string | undefined;
-  private languageResolved = false;
+  /** App language the voice above was chosen for. */
+  private voiceFor: Language | null = null;
   /** Keys of already-spoken prompts: `${stepKey}:${role}`. */
   private readonly spoken = new Set<string>();
 
   constructor() {
-    // Resolve the best English voice once, in the background. Speaking before it
-    // resolves simply uses the en-US default, which every English device honours.
-    void this.resolveLanguage();
+    // Look the voice up in the background. Speaking before that is done uses
+    // the plain language tag, which the phone resolves itself.
+    void this.resolveVoice();
   }
 
   setMuted(muted: boolean): void {
@@ -135,24 +136,29 @@ export class VoiceGuidanceManager {
       return { role: 3, text: instruction };
     }
     if (distanceM <= 50) {
-      return { role: 2, text: `In 50 meters, ${lower(instruction)}` };
+      return { role: 2, text: ahead(50, instruction) };
     }
     if (distanceM <= 200) {
-      return { role: 1, text: `In 200 meters, ${lower(instruction)}` };
+      return { role: 1, text: ahead(200, instruction) };
     }
     if (distanceM <= early) {
-      return { role: 0, text: `In ${formatDistanceEn(distanceM)}, ${lower(instruction)}` };
+      return { role: 0, text: ahead(distanceM, instruction) };
     }
     return null;
   }
 
-  private async resolveLanguage(): Promise<void> {
-    if (this.languageResolved) return;
-    this.languageResolved = true;
+  private async resolveVoice(): Promise<void> {
+    const wanted = getLanguage();
+    if (this.voiceFor === wanted) return;
+    this.voiceFor = wanted;
+    this.language = LANGUAGE_TAGS[wanted];
+    this.voiceId = undefined;
+    // A phone that failed in one language may well speak another.
+    this.available = true;
     try {
       const voices = await Speech.getAvailableVoicesAsync();
-      if (!voices || voices.length === 0) return; // keep en-US default
-      for (const lang of PREFERRED_LANGS) {
+      if (this.voiceFor !== wanted || !voices || voices.length === 0) return;
+      for (const lang of VOICE_TAGS[wanted]) {
         const match = voices.find(v =>
           v.language?.toLowerCase().startsWith(lang.toLowerCase()),
         );
@@ -162,15 +168,15 @@ export class VoiceGuidanceManager {
           return;
         }
       }
-      // No English voice at all — don't force one; let the OS default speak.
-      // (We keep `available` true; speaking a non-English voice is better than
-      // silence, and most devices ship at least one English voice.)
+      // No voice for this language: don't force another one — the phone's
+      // default for the language tag speaks.
     } catch {
-      // getAvailableVoicesAsync unsupported — stick with the en-US default.
+      // getAvailableVoicesAsync unsupported — stick with the language tag.
     }
   }
 
   private speak(text: string): void {
+    void this.resolveVoice();
     try {
       Speech.speak(text, {
         language: this.language,
@@ -192,6 +198,11 @@ export class VoiceGuidanceManager {
       /* ignore */
     }
   }
+}
+
+/** "In 200 meters, turn left…" */
+function ahead(meters: number, instruction: string): string {
+  return t('In {distance}, {instruction}', { distance: spokenDistance(meters), instruction: lower(instruction) });
 }
 
 // Lower-case the first letter for mid-sentence prompts ("In 200 meters, turn…").

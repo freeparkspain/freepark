@@ -2,6 +2,7 @@ import { LatLng } from '../../types/parking';
 import { NavigationError, RouteRequestOptions, RoutingConfig } from '../../types/navigation';
 import { ROUTING_HEADING_CONFIG } from '../../constants/navigation';
 import { normalizeBearing } from '../../navigation/services/bearing';
+import { t } from '../../i18n';
 import { OsrmRouteResponse } from './osrmTypes';
 
 // ─── OSRM HTTP client ─────────────────────────────────────────────────────────
@@ -31,8 +32,8 @@ const OSRM_REJECTION_STATUSES: readonly number[] = [400, 422];
 export function osrmHttpError(status: number): NavigationError {
   const transient = !OSRM_REJECTION_STATUSES.includes(status);
   return transient
-    ? new NavigationError(`Routing server error (${status})`, true)
-    : new NavigationError('The routing server rejected the request', false);
+    ? new NavigationError(t('Routing server error ({status})', { status }), true)
+    : new NavigationError(t('The routing server rejected the request'), false);
 }
 
 export function buildOsrmRouteUrl(
@@ -86,9 +87,9 @@ export class OsrmHttpApiService implements OsrmApiService {
       // Our timeout controller fired. (Expo's native fetch does not name the
       // cancellation error "AbortError", so check the controller, not the name.)
       if (timeoutCtrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-        throw new NavigationError('Route request timed out', true);
+        throw new NavigationError(t('Route request timed out'), true);
       }
-      throw new NavigationError('No connection to the routing server', true);
+      throw new NavigationError(t('No connection to the routing server'), true);
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onExternalAbort);
@@ -99,7 +100,7 @@ export class OsrmHttpApiService implements OsrmApiService {
     try {
       return (await response.json()) as OsrmRouteResponse;
     } catch {
-      throw new NavigationError('Invalid response from the routing server', true);
+      throw new NavigationError(t('Invalid response from the routing server'), true);
     }
   }
 }

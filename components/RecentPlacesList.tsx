@@ -6,6 +6,8 @@ import {
 } from '../constants/destinationKinds';
 import { MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET } from '../constants/ui';
 import { relativeAge } from '../utils/parkingFee';
+import { localizeSavedLabel } from '../utils/savedLabels';
+import { t } from '../i18n';
 import { AppIcon } from './AppIcon';
 
 interface RecentPlacesListProps {
@@ -25,7 +27,8 @@ const HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 };
 /** "Parking · 3 days ago" */
 function subtitle(place: RecentPlace, nowMs: number): string {
   const age = relativeAge(new Date(place.usedAt).toISOString(), nowMs);
-  return age ? `${DESTINATION_KIND_LABEL[place.kind]} · ${age}` : DESTINATION_KIND_LABEL[place.kind];
+  const kind = t(DESTINATION_KIND_LABEL[place.kind]);
+  return age ? `${kind} · ${age}` : kind;
 }
 
 // ─── RecentPlacesList ─────────────────────────────────────────────────────────
@@ -39,9 +42,9 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
   const [nowMs] = useState(() => Date.now());
 
   const confirmClear = () => {
-    Alert.alert('Clear history?', 'This removes all recent places from this phone.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Clear history', style: 'destructive', onPress: onClear },
+    Alert.alert(t('Clear history?'), t('This removes all recent places from this phone.'), [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t('Clear history'), style: 'destructive', onPress: onClear },
     ]);
   };
 
@@ -52,7 +55,7 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
           className="text-xs font-extrabold uppercase tracking-wide text-slate-500"
           maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}
         >
-          Recent
+          {t('Recent')}
         </Text>
         {places.length > 0 && (
           <TouchableOpacity
@@ -61,10 +64,10 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
             className="justify-center"
             style={{ minHeight: MIN_TAP_TARGET }}
             accessibilityRole="button"
-            accessibilityLabel="Clear history"
+            accessibilityLabel={t('Clear history')}
           >
             <Text className="text-[13px] font-bold text-slate-500" maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
-              Clear history
+              {t('Clear history')}
             </Text>
           </TouchableOpacity>
         )}
@@ -75,7 +78,7 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
           <View className="flex-row items-center px-4 py-3 gap-3" style={{ minHeight: ROW_MIN_HEIGHT }}>
             <AppIcon name="information-circle-outline" size={DESTINATION_ICON_SIZE} color="#64748B" />
             <Text className="flex-1 text-xs text-slate-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-              Search an address, or long-press the map to drop a pin. Places you choose are saved here.
+              {t('Search an address, or long-press the map to drop a pin. Places you choose are saved here.')}
             </Text>
           </View>
         ) : (
@@ -91,7 +94,7 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
                 className="flex-1 flex-row items-center gap-3 py-2"
                 style={{ minWidth: 0 }}
                 accessibilityRole="button"
-                accessibilityLabel={`${place.title}, ${subtitle(place, nowMs)}`}
+                accessibilityLabel={`${localizeSavedLabel(place.title)}, ${subtitle(place, nowMs)}`}
               >
                 <View className="w-9 h-9 rounded-full bg-blue-50 items-center justify-center">
                   <AppIcon
@@ -106,7 +109,7 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
                     numberOfLines={1}
                     maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}
                   >
-                    {place.title}
+                    {localizeSavedLabel(place.title)}
                   </Text>
                   <Text className="text-xs text-slate-500" numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                     {subtitle(place, nowMs)}
@@ -118,7 +121,7 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
                 className="items-center justify-center"
                 style={{ width: MIN_TAP_TARGET, height: MIN_TAP_TARGET }}
                 accessibilityRole="button"
-                accessibilityLabel={`Remove ${place.title} from history`}
+                accessibilityLabel={t('Remove {place} from history', { place: localizeSavedLabel(place.title) })}
               >
                 <AppIcon name="close" size={REMOVE_ICON_SIZE} color="#94A3B8" />
               </TouchableOpacity>
@@ -129,7 +132,7 @@ export const RecentPlacesList: React.FC<RecentPlacesListProps> = ({
           className="text-[11px] text-slate-400 text-center py-2"
           maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}
         >
-          Saved on this phone only.
+          {t('Saved on this phone only.')}
         </Text>
       </ScrollView>
     </View>

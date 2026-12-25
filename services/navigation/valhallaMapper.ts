@@ -1,6 +1,7 @@
 import { LatLng } from '../../types/parking';
 import { NavigationError, NavigationRoute, NavigationStep } from '../../types/navigation';
-import { ARRIVE_INSTRUCTION } from './instructionGenerator';
+import { t } from '../../i18n';
+import { arriveInstruction } from './instructionGenerator';
 import { decodePolyline6 } from './polyline';
 import { sanitizeRouteCoordinates } from '../../navigation/services/routeValidator';
 import { ValhallaManeuver, ValhallaRouteResponse } from './valhallaTypes';
@@ -62,8 +63,8 @@ function toStep(maneuver: ValhallaManeuver, points: LatLng[], lengthFactor: numb
   const mapped = mapValhallaManeuverType(maneuver.type);
   const index = Math.max(0, Math.min(points.length - 1, Math.floor(maneuver.begin_shape_index ?? 0)));
   // Valhalla words the last step as already done ("You have arrived…").
-  const instruction = mapped.type === 'arrive' ? ARRIVE_INSTRUCTION
-    : maneuver.instruction ?? maneuver.verbal_pre_transition_instruction ?? 'Continue';
+  const instruction = mapped.type === 'arrive' ? arriveInstruction()
+    : maneuver.instruction ?? maneuver.verbal_pre_transition_instruction ?? t('Continue');
   return {
     instruction: stripTrailingPeriod(instruction),
     maneuverLocation: points[index],
@@ -80,33 +81,33 @@ export function mapValhallaToRoute(response: ValhallaRouteResponse): NavigationR
   if (response.error_code !== undefined || !response.trip) {
     // 442 = "No path could be found for input", 171/170 = locations too far from roads.
     if (response.error_code === 442 || response.error_code === 171 || response.error_code === 170) {
-      throw new NavigationError('No route found to this place', false);
+      throw new NavigationError(t('No route found to this place'), false);
     }
-    throw new NavigationError(response.error ? `Routing failed: ${response.error}` : 'No route found', false);
+    throw new NavigationError(response.error ? t('Routing failed: {reason}', { reason: response.error }) : t('No route found'), false);
   }
   const trip = response.trip;
   if (trip.status !== 0 || !Array.isArray(trip.legs) || trip.legs.length === 0) {
-    throw new NavigationError('No route found', false);
+    throw new NavigationError(t('No route found'), false);
   }
   // Valhalla reports lengths in the requested units; we always ask for km.
   const lengthFactor = trip.units === 'miles' ? 1_609.344 : 1_000;
   const totalDistanceMeters = (trip.summary?.length ?? NaN) * lengthFactor;
   const totalDurationSeconds = trip.summary?.time ?? NaN;
   if (!Number.isFinite(totalDistanceMeters) || totalDistanceMeters < 0 || !Number.isFinite(totalDurationSeconds) || totalDurationSeconds < 0) {
-    throw new NavigationError('The route data is invalid', false);
+    throw new NavigationError(t('The route data is invalid'), false);
   }
   if (totalDistanceMeters > MAX_ROUTE_DISTANCE_METERS) {
-    throw new NavigationError('Destination is too far away for in-app navigation', false);
+    throw new NavigationError(t('Destination is too far away for in-app navigation'), false);
   }
   if (trip.summary.has_ferry) {
-    throw new NavigationError('This route requires a ferry and is not supported', false);
+    throw new NavigationError(t('This route requires a ferry and is not supported'), false);
   }
 
   const points: LatLng[] = [];
   const steps: NavigationStep[] = [];
   for (const leg of trip.legs) {
     if (typeof leg.shape !== 'string' || leg.shape.length === 0) {
-      throw new NavigationError('The server returned an empty route', false);
+      throw new NavigationError(t('The server returned an empty route'), false);
     }
     const legPoints = decodePolyline6(leg.shape);
     // Shape indexes are per leg; map maneuvers against the leg's own points.
@@ -114,8 +115,8 @@ export function mapValhallaToRoute(response: ValhallaRouteResponse): NavigationR
     points.push(...(points.length > 0 ? legPoints.slice(1) : legPoints));
   }
   const sanitized = sanitizeRouteCoordinates(points);
-  if (sanitized.length < 2) throw new NavigationError('The route data is invalid', false);
-  if (steps.length === 0) throw new NavigationError('No step-by-step directions for this route', false);
+  if (sanitized.length < 2) throw new NavigationError(t('The route data is invalid'), false);
+  if (steps.length === 0) throw new NavigationError(t('No step-by-step directions for this route'), false);
 
   return { points: sanitized, steps, totalDistanceMeters, totalDurationSeconds };
 }

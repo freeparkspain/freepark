@@ -2,6 +2,8 @@ import { LatLng } from '../../types/parking';
 import { NavigationError, RouteRequestOptions, ValhallaConfig } from '../../types/navigation';
 import { ROUTING_HEADING_CONFIG } from '../../constants/navigation';
 import { normalizeBearing } from '../../navigation/services/bearing';
+import { getLanguage, t } from '../../i18n';
+import { LANGUAGE_TAGS } from '../../i18n/languages';
 import { ValhallaLocation, ValhallaRouteResponse } from './valhallaTypes';
 
 // ─── Valhalla HTTP client (self-hosted routing) ───────────────────────────────
@@ -20,7 +22,6 @@ export interface ValhallaApiService {
 }
 
 export function buildValhallaRouteRequest(
-  config: ValhallaConfig,
   origin: LatLng,
   destination: LatLng,
   options: RouteRequestOptions = {},
@@ -32,6 +33,8 @@ export function buildValhallaRouteRequest(
     start.heading = Math.round(normalizeBearing(heading)) % 360; // 359.6 → 0, not 360
     start.heading_tolerance = ROUTING_HEADING_CONFIG.valhallaHeadingToleranceDegrees;
   }
+  // Valhalla writes the instructions itself, in the app's language.
+  const language = LANGUAGE_TAGS[getLanguage()];
   const locations: ValhallaLocation[] = [
     start,
     { lat: destination.latitude, lon: destination.longitude, type: 'break' },
@@ -40,8 +43,8 @@ export function buildValhallaRouteRequest(
     locations,
     costing: 'auto',
     units: 'kilometers',
-    language: config.language,
-    directions_options: { units: 'kilometers', language: config.language },
+    language,
+    directions_options: { units: 'kilometers', language },
   });
 }
 
@@ -63,9 +66,9 @@ export class ValhallaHttpApiService implements ValhallaApiService {
       // Our timeout controller fired. (Expo's native fetch does not name the
       // cancellation error "AbortError", so check the controller, not the name.)
       if (timeoutCtrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-        throw new NavigationError('Route request timed out', true);
+        throw new NavigationError(t('Route request timed out'), true);
       }
-      throw new NavigationError('No connection to the routing server', true);
+      throw new NavigationError(t('No connection to the routing server'), true);
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onExternalAbort);
@@ -81,16 +84,18 @@ export class ValhallaHttpApiService implements ValhallaApiService {
     const response = await this.request('/route', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: buildValhallaRouteRequest(this.config, origin, destination, options),
+      body: buildValhallaRouteRequest(origin, destination, options),
     }, signal);
     if (response.status >= 500) {
-      throw new NavigationError(`Routing server error (${response.status})`, true);
+      throw new NavigationError(t('Routing server error ({status})', { status: response.status }), true);
     }
     try {
       return (await response.json()) as ValhallaRouteResponse;
     } catch {
       throw new NavigationError(
-        response.ok ? 'Invalid response from the routing server' : `Routing server error (${response.status})`,
+        response.ok
+          ? t('Invalid response from the routing server')
+          : t('Routing server error ({status})', { status: response.status }),
         true,
       );
     }

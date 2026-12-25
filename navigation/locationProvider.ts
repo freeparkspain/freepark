@@ -1,6 +1,7 @@
 import * as Location from 'expo-location';
 import { LocationSample, NavigationError } from '../types/navigation';
 import { LOCATION_WATCH_CONFIG } from '../constants/navigation';
+import { t } from '../i18n';
 import { createSingleFlightProbe } from './singleFlightProbe';
 
 // ─── LocationProvider ─────────────────────────────────────────────────────────
@@ -89,7 +90,7 @@ export class ExpoLocationProvider implements LocationProvider {
   ): Promise<() => void> {
     const enabled = await Location.hasServicesEnabledAsync();
     if (!enabled) {
-      onError?.(new NavigationError('Location services are off. Turn them on in Settings', true, 'location_off'));
+      onError?.(new NavigationError(t('Location services are off. Turn them on in Settings'), true, 'location_off'));
       return () => {};
     }
 
@@ -106,7 +107,7 @@ export class ExpoLocationProvider implements LocationProvider {
       );
       return () => sub.remove();
     } catch {
-      onError?.(new NavigationError('Could not get your location', true));
+      onError?.(new NavigationError(t('Could not get your location'), true));
       return () => {};
     }
   }

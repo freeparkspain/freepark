@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { FilterToggle } from '../components/FilterToggle';
+import { t } from '../i18n';
 import { AppIcon } from '../components/AppIcon';
 
 // react-native-maps does not support web. This file is picked up by Metro
@@ -9,10 +10,10 @@ export const MapScreen: React.FC = () => (
   <View style={styles.container}>
     <View style={styles.notice}>
       <AppIcon name="map-outline" size={64} color="#0A67D8" />
-      <Text style={styles.title}>Map unavailable on web</Text>
+      <Text style={styles.title}>{t('Map unavailable on web')}</Text>
       <Text style={styles.body}>
-        react-native-maps only works on iOS and Android.{'\n'}
-        Scan the QR code with Expo Go to use the full app.
+        {t('react-native-maps only works on iOS and Android.')}{'\n'}
+        {t('Scan the QR code with Expo Go to use the full app.')}
       </Text>
     </View>
     <FilterToggle />

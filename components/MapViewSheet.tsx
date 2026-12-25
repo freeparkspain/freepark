@@ -10,12 +10,15 @@ import {
 import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { ButtonLabel } from './ButtonLabel';
 import { AppIcon } from './AppIcon';
+import { LanguagePicker } from './LanguagePicker';
+import { t } from '../i18n';
 
 interface Props {
   visible: boolean;
   onClose: () => void;
+  /** Offer the language choice (not during a trip). */
+  showLanguage?: boolean;
 }
-
 
 // ── Mini previews of the three ways to draw parkings ─────────────────────────
 
@@ -85,9 +88,9 @@ const Swatch = ({ tone, display }: { tone: ParkingTone; display: MapDisplay }) =
 
 // ─── MapViewSheet ─────────────────────────────────────────────────────────────
 // Opened from the round "map view" button on the map (like the layers button
-// of Google Maps): how parkings are drawn — Zones / Lines / P markers — and
-// what each colour means.
-export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
+// of Google Maps): how parkings are drawn — Zones / Lines / P markers —, the
+// app's language and what each colour means.
+export const MapViewSheet: React.FC<Props> = ({ visible, onClose, showLanguage = false }) => {
   const insets = useSafeAreaInsets();
   const frame = useOverlayFrame(0);
   const mapDisplay = useParkingStore((s) => s.mapDisplay);
@@ -95,18 +98,18 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close map view" />
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={t('Close map view')} />
       <View style={[styles.sheet, frame, { paddingBottom: insets.bottom + 16 }]}>
         <View style={styles.handle} />
         <View style={styles.header}>
-          <Text style={styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Map view</Text>
-          <TouchableOpacity onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close">
+          <Text style={styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('Map view')}</Text>
+          <TouchableOpacity onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Close')}>
             <AppIcon name="close" size={24} color="#64748B" />
           </TouchableOpacity>
         </View>
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-          <Text style={styles.section} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Show parkings as</Text>
+          <Text style={styles.section} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('Show parkings as')}</Text>
           <View style={styles.tiles}>
             {MAP_DISPLAYS.map((display) => {
               const selected = display === mapDisplay;
@@ -119,19 +122,30 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
                   activeOpacity={0.85}
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
-                  accessibilityLabel={`${MAP_DISPLAY_LABELS[display]}: ${MAP_DISPLAY_HINTS[display]}`}
+                  accessibilityLabel={`${t(MAP_DISPLAY_LABELS[display])}: ${t(MAP_DISPLAY_HINTS[display])}`}
                 >
                   <Preview />
                   <ButtonLabel style={[styles.tileLabel, selected && styles.tileLabelSelected]} fit>
-                    {MAP_DISPLAY_LABELS[display]}
+                    {t(MAP_DISPLAY_LABELS[display])}
                   </ButtonLabel>
                 </TouchableOpacity>
               );
             })}
           </View>
-          <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{MAP_DISPLAY_HINTS[mapDisplay]}</Text>
+          <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t(MAP_DISPLAY_HINTS[mapDisplay])}</Text>
 
-          <Text style={[styles.section, styles.sectionGap]} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>What the colours mean</Text>
+          {showLanguage && (
+            <>
+              <Text style={[styles.section, styles.sectionGap]} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                {t('Language')}
+              </Text>
+              <LanguagePicker />
+            </>
+          )}
+
+          <Text style={[styles.section, styles.sectionGap]} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+            {t('What the colours mean')}
+          </Text>
           {/* What every colour means — the same words as the details screen. */}
           {TONE_ORDER.map((tone) => {
             const { title, text, caution } = TONE_EXPLANATIONS[tone];
@@ -139,21 +153,21 @@ export const MapViewSheet: React.FC<Props> = ({ visible, onClose }) => {
               <View key={tone} style={styles.legendRow}>
                 <View style={styles.swatchBox}><Swatch tone={tone} display={mapDisplay} /></View>
                 <View style={styles.legendText}>
-                  <Text style={styles.legendTitle} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{title}</Text>
+                  <Text style={styles.legendTitle} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t(title)}</Text>
                   <Text style={styles.legendBody} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                    {caution ? `${text} ${caution}` : text}
+                    {caution ? `${t(text)} ${t(caution)}` : t(text)}
                   </Text>
                 </View>
               </View>
             );
           })}
           <Text style={styles.note} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-            FreePark shows where parking exists and what the rules are — not whether a space is free right now.
+            {t('FreePark shows where parking exists and what the rules are — not whether a space is free right now.')}
           </Text>
         </ScrollView>
 
         <TouchableOpacity style={styles.done} onPress={onClose} accessibilityRole="button">
-          <ButtonLabel style={styles.doneText}>Done</ButtonLabel>
+          <ButtonLabel style={styles.doneText}>{t('Done')}</ButtonLabel>
         </TouchableOpacity>
       </View>
     </Modal>

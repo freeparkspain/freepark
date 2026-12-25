@@ -58,7 +58,7 @@ import type { RecentPlace } from "../types/recentPlaces";
 import { RECENT_PARKING_LOOKUP_M } from "../constants/recentPlaces";
 import { parkingName, parkingDisplayName, parkingKindGroup, parkingKindLabel } from "../utils/parking";
 import { miniLegendTones, rankNearbyParkings } from "../utils/nearbyParkings";
-import { formatDistanceEn } from "../navigation/format";
+import { formatDistance } from "../navigation/format";
 import {
   evaluateParking,
   confirmationExpired,
@@ -91,6 +91,9 @@ import {
   RECENT_HIDDEN_BY_FILTER_HINT,
   USER_FOCUS_DELTA,
 } from "../constants/mapUx";
+import { t } from "../i18n";
+import { formatClock } from "../i18n/format";
+import { localizeSavedLabel } from "../utils/savedLabels";
 import { ParkingTone, TONE_STYLES, toneForInfo, toneForStatus, FEE_FILTER_LABELS } from "../constants/feeTheme";
 import {
   CONTROL_FONT_SIZE, CONTROL_GAP, CONTROL_HEIGHT, CONTROL_RADIUS, MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL,
@@ -244,23 +247,28 @@ function regionToBBox(r: Region): BBox {
 function parkingAccessLabel(source: ParkingAccessSource): string {
   switch (source) {
     case 'polygon-center':
-      return 'Route to parking zone center';
+      return t('Route to parking zone center');
     case 'explicit-entrance':
-      return 'Route to mapped vehicle entrance';
+      return t('Route to mapped vehicle entrance');
     case 'service-intersection':
-      return 'Route to parking driveway';
+      return t('Route to parking driveway');
     case 'service-nearest':
-      return 'Route to nearest driveway access';
+      return t('Route to nearest driveway access');
     case 'street-endpoint':
-      return 'Route to start of parking segment';
+      return t('Route to start of parking segment');
     case 'boundary-fallback':
-      return 'Route to nearest parking boundary';
+      return t('Route to nearest parking boundary');
     default:
-      return 'Route to mapped parking point';
+      return t('Route to mapped parking point');
   }
 }
 
+// Where the user was looking when the screen went away. A change of language
+// draws the whole app again: the map then opens at the same place.
+let lastSeenRegion: Region | null = null;
+
 export const MapScreen: React.FC = () => {
+  const [startRegion] = useState<Region>(() => lastSeenRegion ?? MALAGA_REGION);
   // ── OSM parking zone hooks ───────────────────────────────────────────────────
   const {
     parkings,
@@ -315,10 +323,10 @@ export const MapScreen: React.FC = () => {
   // latest value without having viewportBounds in its deps — keeping the
   // callback reference stable prevents all ClusterMarker components from
   // re-rendering on every pan event.
-  const viewportBoundsRef   = useRef<BBox>(regionToBBox(MALAGA_REGION));
+  const viewportBoundsRef   = useRef<BBox>(regionToBBox(startRegion));
   // Latest camera region — the "Search Parking" button fetches for this on
   // demand (parking is never auto-loaded on pan/zoom anymore).
-  const lastRegionRef       = useRef<Region>(MALAGA_REGION);
+  const lastRegionRef       = useRef<Region>(startRegion);
   const osrmFetchIdRef      = useRef(0);
   const routePreviewAbortRef = useRef<AbortController | null>(null);
   const parkingAccessRequestRef = useRef(0);
@@ -348,8 +356,8 @@ export const MapScreen: React.FC = () => {
   } | null>(null);
 
   // ── OSM parking zone state ────────────────────────────────────────────────────
-  const [latDelta,          setLatDelta]          = useState(MALAGA_REGION.latitudeDelta);
-  const [viewportBounds,    setViewportBounds]    = useState<BBox>(() => regionToBBox(MALAGA_REGION));
+  const [latDelta,          setLatDelta]          = useState(startRegion.latitudeDelta);
+  const [viewportBounds,    setViewportBounds]    = useState<BBox>(() => regionToBBox(startRegion));
   // Parking-zone Level of Detail for the settled camera — updated only on
   // onRegionChangeComplete (not per frame) with hysteresis so a zoom hovering on
   // a threshold doesn't flicker. Drives ParkingLayer's geometry rendering and
@@ -389,7 +397,7 @@ export const MapScreen: React.FC = () => {
   // Auto-search + first-run focus on the user (see handleRegionChangeComplete).
   const autoSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userMovedMapRef    = useRef(false);
-  const focusedOnUserRef   = useRef(false);
+  const focusedOnUserRef   = useRef(startRegion !== MALAGA_REGION);
   const previewingRouteRef = useRef(false);
   const lastCalibrationRef = useRef(0);
 
@@ -660,10 +668,10 @@ export const MapScreen: React.FC = () => {
   // provenance notices, then an honest empty state for the fee filter.
   const emptyFilterHint = parkingVisible && !loading && feeFilter !== 'all' && visibleParkings.length === 0
     ? feeFilter === 'free' && !includeUnverifiedFree
-      ? `No verified free parking here right now. You can include unverified (OpenStreetMap) data in the filter.`
-      : `No parking here matches "${FEE_FILTER_LABELS[feeFilter]}".`
+      ? t('No verified free parking here right now. You can include unverified (OpenStreetMap) data in the filter.')
+      : t('No parking here matches "{filter}".', { filter: t(FEE_FILTER_LABELS[feeFilter]) })
     : null;
-  const truncatedHint = !navActive && truncatedCount > 0 ? TRUNCATED_HINT : null;
+  const truncatedHint = !navActive && truncatedCount > 0 ? t(TRUNCATED_HINT) : null;
   const hintText = searchHint ?? dataNotice ?? emptyFilterHint ?? truncatedHint;
   // A notice is shown for a few seconds (or until tapped) — it must not sit
   // over the map and its buttons for good.
@@ -672,21 +680,21 @@ export const MapScreen: React.FC = () => {
   // Back to 0 → a later truncation may show the hint again.
   const handleTruncated = useCallback((hiddenCount: number) => {
     setTruncatedCount(hiddenCount);
-    if (hiddenCount === 0) setDismissedHint((d) => (d === TRUNCATED_HINT ? null : d));
+    if (hiddenCount === 0) setDismissedHint((d) => (d === t(TRUNCATED_HINT) ? null : d));
   }, []);
   const visibleHint = hintText && hintText !== dismissedHint ? hintText : null;
   // Hide a notice; the one-off Recent-places notice is dropped for good (it
   // must not keep masking the data notices below it).
   const dismissHint = useCallback((hint: string) => {
     setDismissedHint(hint);
-    if (hint === RECENT_HIDDEN_BY_FILTER_HINT) {
-      setSearchHint((current) => (current === RECENT_HIDDEN_BY_FILTER_HINT ? null : current));
+    if (hint === t(RECENT_HIDDEN_BY_FILTER_HINT)) {
+      setSearchHint((current) => (current === t(RECENT_HIDDEN_BY_FILTER_HINT) ? null : current));
     }
   }, []);
   // Show the "hidden by your filter" notice again, even if dismissed before.
   const showRecentFilterHint = useCallback(() => {
-    setDismissedHint((d) => (d === RECENT_HIDDEN_BY_FILTER_HINT ? null : d));
-    setSearchHint(RECENT_HIDDEN_BY_FILTER_HINT);
+    setDismissedHint((d) => (d === t(RECENT_HIDDEN_BY_FILTER_HINT) ? null : d));
+    setSearchHint(t(RECENT_HIDDEN_BY_FILTER_HINT));
   }, []);
   useEffect(() => {
     if (!visibleHint) return;
@@ -748,15 +756,15 @@ export const MapScreen: React.FC = () => {
   // ── Effects ───────────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!navActive && droppedPin && !droppedPin.loading) {
-      const t = setTimeout(() => droppedMarkerRef.current?.showCallout(), 400);
-      return () => clearTimeout(t);
+      const timer = setTimeout(() => droppedMarkerRef.current?.showCallout(), 400);
+      return () => clearTimeout(timer);
     }
   }, [navActive, droppedPin?.id, droppedPin?.loading]);
 
   useEffect(() => {
     if (!navActive && searchPin) {
-      const t = setTimeout(() => searchMarkerRef.current?.showCallout(), 500);
-      return () => clearTimeout(t);
+      const timer = setTimeout(() => searchMarkerRef.current?.showCallout(), 500);
+      return () => clearTimeout(timer);
     }
   }, [navActive, searchPin]);
 
@@ -950,7 +958,7 @@ export const MapScreen: React.FC = () => {
   const searchRegion = useCallback((region: Region, mode: 'button' | 'auto') => {
     const zoom = deltaToZoom(region.latitudeDelta);
     if (zoom < PARKING_MIN_VISIBLE_ZOOM) {
-      if (mode === 'button') setSearchHint('Zoom in to search this area.');
+      if (mode === 'button') setSearchHint(t('Zoom in to search this area.'));
       return;
     }
     // Deterministic tile guard: a viewport spanning too many data tiles is too
@@ -959,7 +967,7 @@ export const MapScreen: React.FC = () => {
     const bbox  = regionToBBox(region);
     const tiles = getVisibleTileIds(bbox, getParkingDataZoom(zoom));
     if (tiles.length === 0 || tiles.length >= MAX_TILES_PER_VIEWPORT) {
-      if (mode === 'button') setSearchHint('Zoom in to search this area.');
+      if (mode === 'button') setSearchHint(t('Zoom in to search this area.'));
       return;
     }
     if (mode === 'button') setSearchHint(null);
@@ -1043,7 +1051,13 @@ export const MapScreen: React.FC = () => {
 
   useEffect(() => () => {
     if (autoSearchTimerRef.current) clearTimeout(autoSearchTimerRef.current);
+    lastSeenRegion = lastRegionRef.current;
   }, []);
+
+  // Opened again at an earlier place: draw its parkings without a map move.
+  const handleMapReady = useCallback(() => {
+    if (startRegion !== MALAGA_REGION) handleRegionChangeComplete(startRegion);
+  }, [startRegion, handleRegionChangeComplete]);
 
   // "Search this area" — also works zoomed out (down to PARKING_MIN_VISIBLE_ZOOM).
   const handleSearchParking = useCallback(() => {
@@ -1077,7 +1091,7 @@ export const MapScreen: React.FC = () => {
     clearSelection();
     setSearchPin(null);
     const id = Date.now();
-    setDroppedPin({ id, latitude, longitude, loading, address: loading ? 'Searching…' : title });
+    setDroppedPin({ id, latitude, longitude, loading, address: loading ? t('Searching…') : title });
     setSelectedDestination({ id: `pin-${id}`, type: 'pin', title, position: { latitude, longitude } });
     return id;
   }, [clearSelection]);
@@ -1229,12 +1243,12 @@ export const MapScreen: React.FC = () => {
 
   const handlePressParkedCar = useCallback(() => {
     if (!parkedCar) return;
-    const time = new Date(parkedCar.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const saved = t('Saved at {time}', { time: formatClock(new Date(parkedCar.savedAt)) });
     const distance = userLocation
-      ? ` · ${formatDistanceEn(haversineDistance(userLocation, parkedCar))} from you`
+      ? ` · ${t('{distance} from you', { distance: formatDistance(haversineDistance(userLocation, parkedCar)) })}`
       : '';
-    Alert.alert('Your car', `${parkedCar.label}\nSaved at ${time}${distance}`, [
-      { text: 'Forget', style: 'destructive', onPress: () => setParkedCar(null) },
+    Alert.alert(t('Your car'), `${localizeSavedLabel(parkedCar.label)}\n${saved}${distance}`, [
+      { text: t('Forget'), style: 'destructive', onPress: () => setParkedCar(null) },
       { text: 'OK', style: 'cancel' },
     ]);
   }, [parkedCar, userLocation, setParkedCar]);
@@ -1438,7 +1452,7 @@ export const MapScreen: React.FC = () => {
       setRoutePreview({
         kind: 'error',
         destinationId,
-        message: 'Could not determine your location',
+        message: t('Could not determine your location'),
       });
       return;
     }
@@ -1470,7 +1484,7 @@ export const MapScreen: React.FC = () => {
       setRoutePreview({
         kind: 'error',
         destinationId,
-        message: error instanceof Error ? error.message : 'Route unavailable',
+        message: error instanceof Error ? error.message : t('Route unavailable'),
       });
     } finally {
       if (routePreviewAbortRef.current === ctrl) routePreviewAbortRef.current = null;
@@ -1548,7 +1562,7 @@ export const MapScreen: React.FC = () => {
   const showRecentParking = useCallback((place: RecentPlace) => {
     const parkingId = place.parkingId;
     if (!parkingId) return;
-    const showSavedPoint = () => showPlace(place.latitude, place.longitude, place.title);
+    const showSavedPoint = () => showPlace(place.latitude, place.longitude, localizeSavedLabel(place.title));
     const openIfShown = (parking: OsmParking | null): boolean => {
       if (!parking || !parkingShownNow(parking)) return false;
       if (selectedParkingIdRef.current !== parking.id) {
@@ -1636,7 +1650,7 @@ export const MapScreen: React.FC = () => {
       confirmationExpired(info, evaluation) && info.access !== 'customers' ? 'likely' : toneForInfo(info)
     ];
     return {
-      label: tone.label,
+      label: t(tone.label),
       badgeBg: tone.badgeBg,
       badgeText: tone.badgeText,
       verdict: verdictLine(evaluation, info.access),
@@ -1666,7 +1680,8 @@ export const MapScreen: React.FC = () => {
         // its own parking "P" icons (and shop clutter) — FreePark's parkings
         // are the only parking marks on the map, like CLEAN_MAP_STYLE on Google.
         pointsOfInterestFilter={APPLE_POI_CATEGORIES}
-        initialRegion={MALAGA_REGION}
+        initialRegion={startRegion}
+        onMapReady={handleMapReady}
         showsUserLocation={!carTrackingActive || !car.carPosition}
         showsMyLocationButton={false}
         onLongPress={navActive ? handleNavLongPress : handleLongPress}
@@ -1853,18 +1868,18 @@ export const MapScreen: React.FC = () => {
               hitSlop={LEGEND_PILL_HIT_SLOP}
               activeOpacity={0.85}
               accessibilityRole="button"
-              accessibilityLabel="What the colours mean"
+              accessibilityLabel={t('What the colours mean')}
             >
               {legendTones.map((tone) => (
                 <View key={tone} style={[styles.legendDot, { backgroundColor: TONE_STYLES[tone].accent }]} />
               ))}
-              <ButtonLabel style={styles.legendPillText}>Colours</ButtonLabel>
+              <ButtonLabel style={styles.legendPillText}>{t('Colours')}</ButtonLabel>
               <AppIcon name="information-circle-outline" size={LEGEND_PILL_ICON_SIZE} color="#64748B" />
             </TouchableOpacity>
           )}
           <View style={styles.attribution} pointerEvents="none">
             <Text style={styles.attributionText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
-              Parking data © OpenStreetMap contributors
+              {t('Parking data © OpenStreetMap contributors')}
             </Text>
           </View>
         </View>
@@ -1896,13 +1911,13 @@ export const MapScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* Map view (Zones / Lines / P markers + colour legend) — right edge,
+          {/* Map view (Zones / Lines / P markers + language + colour legend) — right edge,
               under the search row, like the layers button of Google Maps. */}
           <TouchableOpacity
             style={[styles.roundButton, styles.mapViewButton, { top: secondRow }]}
             onPress={openMapView}
             accessibilityRole="button"
-            accessibilityLabel="Map view: zones, lines or P markers, and colour legend"
+            accessibilityLabel={t('Map view: zones, lines or P markers, colour legend and language')}
           >
             <AppIcon name="layers-outline" size={ROUND_BUTTON_ICON_SIZE} color="#0878F9" />
           </TouchableOpacity>
@@ -1913,7 +1928,7 @@ export const MapScreen: React.FC = () => {
               onPress={showParkedCar}
               onLongPress={handlePressParkedCar}
               accessibilityRole="button"
-              accessibilityLabel="Show my parked car"
+              accessibilityLabel={t('Show my parked car')}
             >
               <AppIcon name="car" size={ROUND_BUTTON_ICON_SIZE} color="#0F172A" />
             </TouchableOpacity>
@@ -1929,11 +1944,11 @@ export const MapScreen: React.FC = () => {
               activeOpacity={0.85}
               disabled={loading}
               accessibilityRole="button"
-              accessibilityLabel="Search this area"
+              accessibilityLabel={t('Search this area')}
             >
               <SearchAreaIcon color={loading ? '#7EB1FA' : '#0878F9'} />
               <ButtonLabel style={styles.searchParkingText} fit>
-                {loading ? 'Searching…' : windowWidth < NARROW_SCREEN_WIDTH ? 'Search area' : 'Search this area'}
+                {t(loading ? 'Searching…' : windowWidth < NARROW_SCREEN_WIDTH ? 'Search area' : 'Search this area')}
               </ButtonLabel>
             </TouchableOpacity>
           </View>
@@ -1945,7 +1960,7 @@ export const MapScreen: React.FC = () => {
               onPress={() => dismissHint(visibleHint)}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel={`${visibleHint} Tap to hide.`}
+              accessibilityLabel={t('{hint} Tap to hide.', { hint: visibleHint })}
             >
               <Text style={styles.searchHintText} numberOfLines={3} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {visibleHint}
@@ -1967,7 +1982,7 @@ export const MapScreen: React.FC = () => {
               style={styles.recenterButton}
               onPress={handleBrowseRecenter}
               accessibilityRole="button"
-              accessibilityLabel="Recenter map"
+              accessibilityLabel={t('Recenter map')}
             >
               <AppIcon name="locate-outline" size={ROUND_BUTTON_ICON_SIZE} color="#0878F9" />
             </TouchableOpacity>
@@ -1978,7 +1993,7 @@ export const MapScreen: React.FC = () => {
             destination={selectedDestination}
             parkingFee={selectedDestination?.type === 'parking' ? selectedFeeSummary : null}
             onOpenDetails={selectedDestination?.type === 'parking' ? handleOpenDetails : undefined}
-            routingNote={ROUTING_IS_PUBLIC_DEMO ? 'Routing: public OSRM demo — development only' : null}
+            routingNote={ROUTING_IS_PUBLIC_DEMO ? t('Public OSRM demo — development only') : null}
             parkingAccessLabel={
               selectedDestination?.type === 'parking' && selectedParkingAccess
                 ? parkingAccessLabel(selectedParkingAccess.source)
@@ -2003,7 +2018,12 @@ export const MapScreen: React.FC = () => {
         </>
       )}
 
-      <MapViewSheet visible={mapViewOpen} onClose={() => setMapViewOpen(false)} />
+      {/* A new language draws the app again, so it is offered only between trips. */}
+      <MapViewSheet
+        visible={mapViewOpen}
+        onClose={() => setMapViewOpen(false)}
+        showLanguage={!navActive && !tripArrived}
+      />
 
       {/* Driving: "Parking near me" — right edge under the instruction banner
           (where Google Maps keeps its search button while navigating). */}
@@ -2013,27 +2033,27 @@ export const MapScreen: React.FC = () => {
           onPress={openNearMe}
           activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityLabel="Parking near me"
+          accessibilityLabel={t('Parking near me')}
         >
           <View style={styles.pSign}><Text style={styles.pSignText}>P</Text></View>
-          <ButtonLabel style={styles.nearMeText}>Parking</ButtonLabel>
+          <ButtonLabel style={styles.nearMeText}>{t('Parking|button')}</ButtonLabel>
         </TouchableOpacity>
       )}
 
       {navActive && nearMeOpen && !navFocus && (
         <NearbyParkingList
           items={nearMeItems}
-          title="Parking near you"
+          title={t('Parking near you')}
           loading={nearMeLoading}
           bottom={navOverlayBottom}
           onSelect={focusNavParking}
           onGo={driveToParking}
-          goLabel="Drive"
+          goLabel={t('Drive')}
           legend={miniLegendTones(nearMeItems.map((item) => item.tone))}
           onLegendPress={openMapView}
           onClose={backToDriving}
           onHeightChange={setNearListHeight}
-          emptyText={`No parking known within ${NEAR_ME_RADIUS_M} m — keep driving and try again.`}
+          emptyText={t('No parking known within {radius} m — keep driving and try again.', { radius: NEAR_ME_RADIUS_M })}
         />
       )}
 

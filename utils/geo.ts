@@ -1,4 +1,6 @@
 import { LatLng, BBox } from '../types/parking';
+import { t } from '../i18n';
+import { formatDecimal, formatMinutes } from '../i18n/format';
 
 const R = 6_371_000; // радиус Земли в метрах
 
@@ -136,11 +138,8 @@ export const simplifyCoords = (coords: LatLng[], toleranceMeters = 2): LatLng[] 
 // ─── Formatting ───────────────────────────────────────────────────────────────
 
 export const formatDistance = (km: number): string =>
-  km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
+  km < 1
+    ? t('{value} m', { value: Math.round(km * 1000) })
+    : t('{value} km', { value: formatDecimal(km, 1) });
 
-export const formatDuration = (minutes: number): string => {
-  if (minutes < 60) return `${Math.round(minutes)} min`;
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return m > 0 ? `${h} h ${m} min` : `${h} h`;
-};
+export const formatDuration = (minutes: number): string => formatMinutes(minutes);

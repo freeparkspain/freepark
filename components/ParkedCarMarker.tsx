@@ -2,6 +2,7 @@ import React, { memo, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Marker } from 'react-native-maps';
 import { LatLng } from '../types/parking';
+import { t } from '../i18n';
 import { AppIcon } from './AppIcon';
 
 interface Props {
@@ -26,7 +27,7 @@ export const ParkedCarMarker = memo(({ coordinate, onPress }: Props) => {
       anchor={{ x: 0.5, y: 0.5 }}
       zIndex={20}
       onPress={onPress}
-      accessibilityLabel="Your parked car"
+      accessibilityLabel={t('Your parked car')}
     >
       <View style={styles.wrap} collapsable={false}>
         <View style={styles.badge}>

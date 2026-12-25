@@ -1,5 +1,6 @@
 // ─── How each kind of destination looks (sheet header, Recent list) ──────────
 import type { AppIconName } from '../components/AppIcon';
+import type { TextKey } from '../i18n';
 import type { SelectedDestination } from '../types/parking';
 
 export type DestinationKind = SelectedDestination['type'];
@@ -10,8 +11,8 @@ export const DESTINATION_KIND_ICON: Readonly<Record<DestinationKind, AppIconName
   pin:     'location-outline',
 };
 
-/** Plain words for the Recent list subtitle. */
-export const DESTINATION_KIND_LABEL: Readonly<Record<DestinationKind, string>> = {
+/** Plain words for the Recent list subtitle (message keys). */
+export const DESTINATION_KIND_LABEL: Readonly<Record<DestinationKind, TextKey>> = {
   parking: 'Parking',
   search:  'Address',
   pin:     'Dropped pin',

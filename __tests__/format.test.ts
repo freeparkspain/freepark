@@ -1,33 +1,33 @@
-import { formatDistanceEn, formatDurationEn, formatEta } from '../navigation/format';
+import { formatDistance, formatDuration, formatEta } from '../navigation/format';
 
-describe('formatDistanceEn', () => {
+describe('formatDistance', () => {
   it('rounds metres below 100 to the metre', () => {
-    expect(formatDistanceEn(85)).toBe('85 m');
-    expect(formatDistanceEn(43)).toBe('43 m');
+    expect(formatDistance(85)).toBe('85 m');
+    expect(formatDistance(43)).toBe('43 m');
   });
   it('rounds to 10 m between 100 m and 1 km', () => {
-    expect(formatDistanceEn(354)).toBe('350 m');
+    expect(formatDistance(354)).toBe('350 m');
   });
   it('uses one decimal km up to 10 km', () => {
-    expect(formatDistanceEn(1400)).toBe('1.4 km');
+    expect(formatDistance(1400)).toBe('1.4 km');
   });
   it('uses whole km above 10 km', () => {
-    expect(formatDistanceEn(59000)).toBe('59 km');
+    expect(formatDistance(59000)).toBe('59 km');
   });
   it('never returns a negative distance', () => {
-    expect(formatDistanceEn(-5)).toBe('0 m');
+    expect(formatDistance(-5)).toBe('0 m');
   });
 });
 
-describe('formatDurationEn', () => {
+describe('formatDuration', () => {
   it('shows minutes under an hour', () => {
-    expect(formatDurationEn(1500)).toBe('25 min'); // 1500 s = 25 min
+    expect(formatDuration(1500)).toBe('25 min'); // 1500 s = 25 min
   });
   it('shows hours and minutes', () => {
-    expect(formatDurationEn(4800)).toBe('1 h 20 min'); // 80 min
+    expect(formatDuration(4800)).toBe('1 h 20 min'); // 80 min
   });
   it('omits minutes when zero', () => {
-    expect(formatDurationEn(7200)).toBe('2 h');
+    expect(formatDuration(7200)).toBe('2 h');
   });
 });
 

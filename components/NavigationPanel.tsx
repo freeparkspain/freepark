@@ -4,7 +4,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationState } from '../types/navigation';
-import { formatDistanceEn, formatDurationEn } from '../navigation/format';
+import { formatDistance, formatDuration } from '../navigation/format';
+import { t } from '../i18n';
+import { formatClock } from '../i18n/format';
 import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { AppIcon, AppIconName } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
@@ -57,16 +59,6 @@ function maneuverIcon(type: string, modifier: string | null): ManeuverIcon {
   }
 }
 
-// 12-hour local clock, e.g. "4:47 PM".
-function etaText(epochMs: number): string {
-  const d = new Date(epochMs);
-  let h = d.getHours();
-  const m = d.getMinutes().toString().padStart(2, '0');
-  const suffix = h >= 12 ? 'PM' : 'AM';
-  h = h % 12; if (h === 0) h = 12;
-  return `${h}:${m} ${suffix}`;
-}
-
 export const NavigationPanel: React.FC<NavigationPanelProps> = ({
   state, onStop, onToggleMute, onRecenter, onRetry, hideArrived = false, onBannerHeight, onBarHeight,
 }) => {
@@ -82,15 +74,15 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
   // ── Transient / terminal states ────────────────────────────────────────────
   if (state.kind === 'requestingLocation' || state.kind === 'buildingRoute') {
     const label = state.kind === 'requestingLocation'
-      ? 'Finding your location…'
-      : 'Building route…';
+      ? t('Finding your location…')
+      : t('Building route…');
     return (
       <View style={styles.centerWrap} pointerEvents="box-none">
         <View style={styles.statusCard}>
           <ActivityIndicator color="#007AFF" />
           <Text style={styles.statusText} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{label}</Text>
           <TouchableOpacity onPress={onStop} hitSlop={hit} accessibilityRole="button">
-            <ButtonLabel style={styles.statusCancel}>Cancel</ButtonLabel>
+            <ButtonLabel style={styles.statusCancel}>{t('Cancel')}</ButtonLabel>
           </TouchableOpacity>
         </View>
       </View>
@@ -112,16 +104,16 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
                 onPress={() => { void Linking.openSettings(); }}
                 accessibilityRole="button"
               >
-                <ButtonLabel style={styles.retryText}>Open Settings</ButtonLabel>
+                <ButtonLabel style={styles.retryText}>{t('Open Settings')}</ButtonLabel>
               </TouchableOpacity>
             )}
             {state.recoverable && onRetry && (
               <TouchableOpacity style={styles.retryBtn} onPress={onRetry} accessibilityRole="button">
-                <ButtonLabel style={styles.retryText}>Retry</ButtonLabel>
+                <ButtonLabel style={styles.retryText}>{t('Retry')}</ButtonLabel>
               </TouchableOpacity>
             )}
             <TouchableOpacity style={styles.closeBtn} onPress={onStop} accessibilityRole="button">
-              <ButtonLabel style={styles.closeText}>Close</ButtonLabel>
+              <ButtonLabel style={styles.closeText}>{t('Close')}</ButtonLabel>
             </TouchableOpacity>
           </View>
         </View>
@@ -136,10 +128,10 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
         <View style={styles.statusCard}>
           <View style={styles.arrivedRow}>
             <AppIcon name="flag" size={24} color="#0A67D8" />
-            <Text style={styles.arrivedText} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>You have arrived</Text>
+            <Text style={styles.arrivedText} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('You have arrived')}</Text>
           </View>
           <TouchableOpacity style={styles.closeBtn} onPress={onStop} accessibilityRole="button">
-            <ButtonLabel style={styles.closeText}>Done</ButtonLabel>
+            <ButtonLabel style={styles.closeText}>{t('Done')}</ButtonLabel>
           </TouchableOpacity>
         </View>
       </View>
@@ -171,7 +163,7 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
           </View>
           <View style={styles.bannerTextCol}>
             <Text style={styles.distanceToTurn} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
-              {formatDistanceEn(state.distanceToNextManeuverMeters)}
+              {formatDistance(state.distanceToNextManeuverMeters)}
             </Text>
             <Text style={styles.instruction} numberOfLines={2} ellipsizeMode="tail" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               {state.currentInstruction}
@@ -187,7 +179,7 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
           <View style={styles.reroutePill}>
             <ActivityIndicator size="small" color="#fff" />
             <Text style={styles.rerouteText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-              Recalculating route…
+              {t('Recalculating route…')}
             </Text>
           </View>
         )}
@@ -199,8 +191,8 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             <AppIcon name="warning-outline" size={15} color="#fff" />
             <Text style={styles.rerouteText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               {state.gpsStatus === 'lost'
-                ? 'GPS signal lost — position may be out of date'
-                : 'Weak GPS signal'}
+                ? t('GPS signal lost — position may be out of date')
+                : t('Weak GPS signal')}
             </Text>
           </View>
         )}
@@ -220,21 +212,21 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             minimumFontScale={TRIP_TIME_MIN_SCALE}
             maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}
           >
-            {formatDurationEn(state.remainingDurationSeconds)}
+            {formatDuration(state.remainingDurationSeconds)}
           </Text>
           <View style={styles.tripStatsRow}>
             <View style={styles.tripStat}>
               <ButtonLabel style={styles.tripStatValue} fit>
-                {formatDistanceEn(state.remainingDistanceMeters)}
+                {formatDistance(state.remainingDistanceMeters)}
               </ButtonLabel>
-              <ButtonLabel style={styles.tripStatLabel}>distance</ButtonLabel>
+              <ButtonLabel style={styles.tripStatLabel} fit>{t('distance')}</ButtonLabel>
             </View>
             <View style={styles.tripStatDivider} />
             <View style={styles.tripStat}>
               <ButtonLabel style={styles.tripStatValue} fit>
-                {etaText(state.etaEpochMs)}
+                {formatClock(new Date(state.etaEpochMs))}
               </ButtonLabel>
-              <ButtonLabel style={styles.tripStatLabel}>arrival</ButtonLabel>
+              <ButtonLabel style={styles.tripStatLabel} fit>{t('arrival')}</ButtonLabel>
             </View>
           </View>
         </View>
@@ -245,7 +237,7 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
               style={[styles.ctrlBtn, !state.isFollowingUser && styles.ctrlBtnActive]}
               onPress={onRecenter}
               hitSlop={hit}
-              accessibilityLabel="Recenter map on your location"
+              accessibilityLabel={t('Recenter map on your location')}
             >
               <AppIcon
                 name="locate"
@@ -258,7 +250,7 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             style={styles.ctrlBtn}
             onPress={onToggleMute}
             hitSlop={hit}
-            accessibilityLabel={state.isMuted ? 'Unmute voice guidance' : 'Mute voice guidance'}
+            accessibilityLabel={t(state.isMuted ? 'Unmute voice guidance' : 'Mute voice guidance')}
           >
             <AppIcon
               name={state.isMuted ? 'volume-mute' : 'volume-high'}
@@ -270,9 +262,9 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             style={styles.endBtn}
             onPress={onStop}
             hitSlop={hit}
-            accessibilityLabel="End navigation"
+            accessibilityLabel={t('End navigation')}
           >
-            <ButtonLabel style={styles.endText}>End</ButtonLabel>
+            <ButtonLabel style={styles.endText}>{t('End')}</ButtonLabel>
           </TouchableOpacity>
         </View>
       </View>

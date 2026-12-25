@@ -41,7 +41,8 @@ import {
   parseOsmCoordinate,
   parseOsmElement,
   relationOuterRing,
-} from '../shared/osm/elements';
+} from '../shared/osm/elements';
+import { t } from '../i18n';
 
 // ─── Mirror pools ─────────────────────────────────────────────────────────────
 //
@@ -185,7 +186,7 @@ async function fetchParallel(
   if (now < pool.allFailedUntil) {
     const retryInMs = pool.allFailedUntil - now;
     throw new OverpassUnavailableError(
-      `OpenStreetMap servers are busy — try again in ${Math.ceil(retryInMs / 1000)} s.`,
+      t('OpenStreetMap servers are busy — try again in {seconds} s.', { seconds: Math.ceil(retryInMs / 1000) }),
       retryInMs,
     );
   }
@@ -287,7 +288,7 @@ async function fetchParallel(
     pool.setAllFailedUntil(Date.now() + pool.allFailCooldownMs);
     console.warn(`[overpassService] no ${poolLabel} mirror answered [${errors.join(' | ')}]`);
     throw new OverpassUnavailableError(
-      'OpenStreetMap servers are not responding right now. Saved parkings are still shown — try again in a minute.',
+      t('OpenStreetMap servers are not responding right now. Saved parkings are still shown — try again in a minute.'),
       pool.allFailCooldownMs,
     );
   }

@@ -1,5 +1,6 @@
 import { OsmParking } from '../types/parking';
 import { ParkingKindGroup } from '../constants/mapDisplay';
+import { TextKey, t } from '../i18n';
 
 // ─── OSM parking tag helpers ──────────────────────────────────────────────────
 // Shared so the marker, the free/paid filter, the suggestion card and the
@@ -38,11 +39,11 @@ export function isRestrictedParking(tags: Record<string, string>): boolean {
 
 /** Display name for a parking spot, preferring English, falling back to a label. */
 export function parkingName(p: OsmParking): string {
-  return p.tags.name ?? p.tags['name:en'] ?? p.tags['name:ru'] ?? 'Parking';
+  return p.tags.name ?? p.tags['name:en'] ?? p.tags['name:ru'] ?? t('Parking');
 }
 
-/** Plain-language kind of parking, from OSM tags (or the server's kind). */
-export function parkingKindLabel(tags: Record<string, string>): string {
+/** Kind of parking from OSM tags (or the server's kind), as a message key. */
+function parkingKindKey(tags: Record<string, string>): TextKey {
   const kind = tags.__kind;
   const parking = (tags.parking ?? '').toLowerCase();
   if (tags.__parking_geometry === 'street' || kind === 'street'
@@ -54,9 +55,14 @@ export function parkingKindLabel(tags: Record<string, string>): string {
   return 'Parking';
 }
 
+/** Plain-language kind of parking in the app's language. */
+export function parkingKindLabel(tags: Record<string, string>): string {
+  return t(parkingKindKey(tags));
+}
+
 /** Kind group for the "Type" filter (same reading of the tags as the label). */
 export function parkingKindGroup(tags: Record<string, string>): ParkingKindGroup {
-  const label = parkingKindLabel(tags);
+  const label = parkingKindKey(tags);
   if (label === 'Street parking') return 'street';
   if (label === 'Underground garage' || label === 'Multi-storey car park' || label === 'Garage') return 'garage';
   return 'lot';

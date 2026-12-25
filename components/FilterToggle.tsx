@@ -14,6 +14,7 @@ import {
   SCREEN_GUTTER,
 } from "../constants/ui";
 import { formatStayLength } from "../utils/formatStay";
+import { TextKey, t } from "../i18n";
 import { AppIcon } from "./AppIcon";
 import { ButtonLabel } from "./ButtonLabel";
 
@@ -22,7 +23,7 @@ interface FilterToggleProps {
   count?: number;
 }
 
-const FILTER_HINTS: Record<FeeFilter, string> = {
+const FILTER_HINTS: Record<FeeFilter, TextKey> = {
   all: "Every parking found, coloured by fee status",
   free: "Free at your arrival time for your stay — never unknown",
   conditional: "Free only at certain times or with conditions",
@@ -78,7 +79,7 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
   const active = feeFilter !== "all" || hiddenKinds.length > 0;
   // "Free" alone would hide that unverified free parkings are included.
   const withUnverified = feeFilter === "free" && includeUnverifiedFree;
-  const pillLabel = withUnverified ? FREE_WITH_UNVERIFIED_SHORT_LABEL : FEE_FILTER_SHORT_LABELS[feeFilter];
+  const pillLabel = t(withUnverified ? FREE_WITH_UNVERIFIED_SHORT_LABEL : FEE_FILTER_SHORT_LABELS[feeFilter]);
 
   // On narrow phones the filter's name needs the room more than the number.
   const showCount = count !== undefined
@@ -90,7 +91,10 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
         onPress={() => setOpen((value) => !value)}
         activeOpacity={0.85}
         accessibilityRole="button"
-        accessibilityLabel={`Parking filter: ${FEE_FILTER_LABELS[feeFilter]}${withUnverified ? ", including unverified" : ""}`}
+        accessibilityLabel={t(
+          withUnverified ? "Parking filter: {filter}, including unverified" : "Parking filter: {filter}",
+          { filter: t(FEE_FILTER_LABELS[feeFilter]) },
+        )}
         className={`flex-row items-center gap-1.5 rounded-full px-3 shadow-md ${active ? "bg-blue-500" : "bg-white"}`}
         style={{ minHeight: CONTROL_HEIGHT }}
       >
@@ -121,7 +125,7 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
           <ScrollView contentContainerStyle={{ padding: 14, gap: 14 }} showsVerticalScrollIndicator={false}>
             {/* Price */}
             <View>
-              <SectionTitle>Price</SectionTitle>
+              <SectionTitle>{t("Price")}</SectionTitle>
               <View className="flex-row flex-wrap gap-2">
                 {FEE_FILTERS.map((filter) => {
                   const selected = filter === feeFilter;
@@ -134,7 +138,8 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
                       className={`flex-row items-center gap-2 rounded-xl px-3 ${
                         selected ? "bg-blue-50 border border-blue-500" : "bg-gray-100 border border-gray-100"
                       }`}
-                      style={{ minHeight: MIN_TAP_TARGET, width: "48%" }}
+                      // Two per row; a longer label (other languages) takes a row of its own.
+                      style={{ minHeight: MIN_TAP_TARGET, minWidth: "48%", maxWidth: "100%", flexGrow: 1 }}
                     >
                       <View
                         style={{
@@ -143,21 +148,21 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
                         }}
                       />
                       <ButtonLabel className={`text-sm font-semibold ${selected ? "text-blue-700" : "text-gray-800"}`} fit>
-                        {FEE_FILTER_LABELS[filter]}
+                        {t(FEE_FILTER_LABELS[filter])}
                       </ButtonLabel>
                     </TouchableOpacity>
                   );
                 })}
               </View>
               <Text className="mt-1 text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                {FILTER_HINTS[feeFilter]}
+                {t(FILTER_HINTS[feeFilter])}
               </Text>
             </View>
 
             {/* Type */}
             <View>
-              <SectionTitle>Type</SectionTitle>
-              <View className="flex-row gap-2">
+              <SectionTitle>{t("Type")}</SectionTitle>
+              <View className="flex-row flex-wrap gap-2">
                 {PARKING_KIND_GROUPS.map((kind) => {
                   const shown = !hiddenKinds.includes(kind);
                   return (
@@ -166,10 +171,10 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
                       onPress={() => toggleKind(kind)}
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: shown }}
-                      className={`flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1 ${
+                      className={`flex-row items-center justify-center gap-1 rounded-xl px-2 ${
                         shown ? "bg-blue-50 border border-blue-500" : "bg-gray-100 border border-gray-100"
                       }`}
-                      style={{ minHeight: MIN_TAP_TARGET }}
+                      style={{ minHeight: MIN_TAP_TARGET, maxWidth: "100%", flexGrow: 1 }}
                     >
                       <AppIcon
                         name={shown ? "checkmark-circle" : "ellipse-outline"}
@@ -177,7 +182,7 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
                         color={shown ? "#2563EB" : "#94A3B8"}
                       />
                       <ButtonLabel className={`text-sm font-semibold ${shown ? "text-blue-700" : "text-gray-500"}`} fit>
-                        {PARKING_KIND_GROUP_LABELS[kind]}
+                        {t(PARKING_KIND_GROUP_LABELS[kind])}
                       </ButtonLabel>
                     </TouchableOpacity>
                   );
@@ -189,22 +194,22 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
             <View className="flex-row items-center">
               <View className="flex-1 pr-2">
                 <Text className="text-sm font-semibold text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                  Include unverified free
+                  {t("Include unverified free")}
                 </Text>
                 <Text className="text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                  Free according to OpenStreetMap only — check signs on site
+                  {t("Free according to OpenStreetMap only — check signs on site")}
                 </Text>
               </View>
               <Switch
                 value={includeUnverifiedFree}
                 onValueChange={setIncludeUnverifiedFree}
-                accessibilityLabel="Include unverified free parking"
+                accessibilityLabel={t("Include unverified free parking")}
               />
             </View>
 
             {/* Stay */}
             <View>
-              <SectionTitle>I need to park for</SectionTitle>
+              <SectionTitle>{t("I need to park for")}</SectionTitle>
               <View className="flex-row flex-wrap gap-1.5">
                 {MIN_STAY_CHOICES.map((minutes) => {
                   const selected = minutes === minStayMinutes;
@@ -232,7 +237,7 @@ export const FilterToggle: React.FC<FilterToggleProps> = ({ count }) => {
               className="items-center justify-center rounded-xl bg-blue-500"
               style={{ minHeight: MIN_TAP_TARGET }}
             >
-              <ButtonLabel className="text-sm font-bold text-white">Done</ButtonLabel>
+              <ButtonLabel className="text-sm font-bold text-white">{t("Done")}</ButtonLabel>
             </TouchableOpacity>
           </ScrollView>
         </View>

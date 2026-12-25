@@ -13,12 +13,29 @@ const LOCATION_WHEN_IN_USE =
   'FreePark uses your location while the app is open to show parking near you, ' +
   'build routes and guide you to your destination. It is not used in the background.';
 
+// The same sentence in the app's other languages (iOS permission dialog).
+// Only native builds contain it — Expo Go shows its own text.
+const LOCATION_WHEN_IN_USE_LOCALIZED = {
+  ru: 'FreePark использует ваше местоположение, пока приложение открыто: показывает парковки рядом, '
+    + 'строит маршрут и ведёт вас к цели. В фоне оно не используется.',
+  es: 'FreePark usa tu ubicación mientras la app está abierta para mostrarte aparcamientos cercanos, '
+    + 'calcular rutas y guiarte hasta tu destino. No se usa en segundo plano.',
+  de: 'FreePark nutzt Ihren Standort, solange die App geöffnet ist, um Parkplätze in Ihrer Nähe zu zeigen, '
+    + 'Routen zu berechnen und Sie ans Ziel zu führen. Im Hintergrund wird er nicht verwendet.',
+  fr: 'FreePark utilise votre position lorsque l’application est ouverte pour afficher les parkings proches, '
+    + 'calculer des itinéraires et vous guider. Elle n’est pas utilisée en arrière-plan.',
+};
+const locales = Object.fromEntries(Object.entries(LOCATION_WHEN_IN_USE_LOCALIZED).map(
+  ([language, text]) => [language, { ios: { NSLocationWhenInUseUsageDescription: text } }],
+));
+
 module.exports = () => ({
   name: 'FreePark',
   slug: 'freepark',
   version: '1.0.0',
   orientation: 'portrait',
   userInterfaceStyle: 'light',
+  locales,
   splash: {
     resizeMode: 'contain',
     backgroundColor: '#3B82F6',
@@ -26,6 +43,8 @@ module.exports = () => ({
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.freepark.app',
+    // Let iOS show its own dialogs in the phone's language too.
+    infoPlist: { CFBundleAllowMixedLocalizations: true },
     config: {
       googleMapsApiKey: GOOGLE_MAPS_API_KEY,
     },

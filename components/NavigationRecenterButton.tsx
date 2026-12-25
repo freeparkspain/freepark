@@ -1,6 +1,7 @@
 import React from 'react';
 import { TouchableOpacity, View, StyleSheet } from 'react-native';
 import { ROUND_BUTTON_SIZE, SCREEN_GUTTER } from '../constants/ui';
+import { t } from '../i18n';
 
 interface Props {
   onPress: () => void;
@@ -17,7 +18,7 @@ export const NavigationRecenterButton: React.FC<Props> = ({ onPress, bottom }) =
       onPress={onPress}
       activeOpacity={0.85}
       accessibilityRole="button"
-      accessibilityLabel="Center navigation view"
+      accessibilityLabel={t('Center navigation view')}
     >
       <View style={styles.glyph} />
     </TouchableOpacity>

@@ -43,13 +43,8 @@ export const ROUTING_CONFIG: RoutingConfig = {
 
 /** null when the Valhalla provider is selected but no URL is configured. */
 export const VALHALLA_CONFIG: ValhallaConfig | null = VALHALLA_URL
-  ? { baseUrl: VALHALLA_URL, requestTimeoutMs: 15_000, language: 'en-US' }
+  ? { baseUrl: VALHALLA_URL, requestTimeoutMs: 15_000 }
   : null;
-
-export const ROUTING_PROVIDER_LABEL =
-  ROUTING_PROVIDER === 'valhalla'
-    ? 'Valhalla (self-hosted)'
-    : ROUTING_IS_PUBLIC_DEMO ? 'Public OSRM demo — development only' : 'OSRM (self-hosted)';
 
 // ─── Navigation tuning ────────────────────────────────────────────────────────
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Switch, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useParkingStore } from '../store/useParkingStore';
+import { t } from '../i18n';
 import { AppIcon } from './AppIcon';
 import { TRIP_PARKING_CONFIG } from '../constants/tripParking';
 import { MAX_FONT_SCALE_BODY, ROUND_BUTTON_ICON_SIZE, ROUND_BUTTON_SIZE, SCREEN_GUTTER } from '../constants/ui';
@@ -27,23 +28,25 @@ export const VoiceSettingsButton: React.FC<Props> = ({ bottom }) => {
         <View style={[styles.panel, { width: Math.min(PANEL_MAX_WIDTH, windowWidth - 2 * SCREEN_GUTTER) }]}>
           <View style={styles.row}>
             <View style={styles.rowText}>
-              <Text style={styles.label} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Voice guidance</Text>
-              <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Turn-by-turn and trip events</Text>
+              <Text style={styles.label} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('Voice guidance')}</Text>
+              <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('Turn-by-turn and trip events')}</Text>
             </View>
-            <Switch value={voiceEnabled} onValueChange={setVoiceEnabled} accessibilityLabel="Voice guidance" />
+            <Switch value={voiceEnabled} onValueChange={setVoiceEnabled} accessibilityLabel={t('Voice guidance')} />
           </View>
           {TRIP_PARKING_CONFIG.suggestionsEnabled && <View style={styles.row}>
             <View style={styles.rowText}>
               <Text style={[styles.label, !voiceEnabled && styles.disabled]} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                Parking announcements
+                {t('Parking announcements')}
               </Text>
-              <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>&quot;Free parking found…&quot; while driving</Text>
+              <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
+                {t('"Free parking found…" while driving')}
+              </Text>
             </View>
             <Switch
               value={parkingVoiceEnabled && voiceEnabled}
               disabled={!voiceEnabled}
               onValueChange={setParkingVoiceEnabled}
-              accessibilityLabel="Spoken parking suggestions"
+              accessibilityLabel={t('Spoken parking suggestions')}
             />
           </View>}
         </View>
@@ -52,7 +55,7 @@ export const VoiceSettingsButton: React.FC<Props> = ({ bottom }) => {
         style={styles.button}
         onPress={() => setOpen((value) => !value)}
         accessibilityRole="button"
-        accessibilityLabel="Voice settings"
+        accessibilityLabel={t('Voice settings')}
       >
         <AppIcon name={voiceEnabled ? 'volume-high-outline' : 'volume-mute-outline'} size={ROUND_BUTTON_ICON_SIZE} color="#0878F9" />
       </TouchableOpacity>

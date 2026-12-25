@@ -8,6 +8,7 @@ import {
 import { AccessLevel, ResolvedFeeInfo } from '../shared/parking/model';
 import { buildOsmObservation } from '../shared/parking/osmObservation';
 import { resolveFeeStatus } from '../shared/parking/resolver';
+import { t, tn } from '../i18n';
 import { ParkingTone, toneForInfo, toneForStatus } from '../constants/feeTheme';
 import { OsmParking } from '../types/parking';
 
@@ -95,12 +96,12 @@ export function relativeAge(iso: string | null, nowMs = Date.now()): string | nu
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
   const days = Math.floor((nowMs - ms) / 86_400_000);
-  if (days < 1) return 'today';
-  if (days < 2) return 'yesterday';
-  if (days < 45) return `${days} days ago`;
+  if (days < 1) return t('today');
+  if (days < 2) return t('yesterday');
+  if (days < 45) return tn('{count} days ago', days);
   const months = Math.round(days / 30);
-  if (months < 18) return `${months} months ago`;
-  return `${Math.round(days / 365)} years ago`;
+  if (months < 18) return tn('{count} months ago', months);
+  return tn('{count} years ago', Math.round(days / 365));
 }
 
 /** One line naming where the status comes from and how fresh it is. */
@@ -108,12 +109,12 @@ export function sourceLine(info: ResolvedFeeInfo, nowMs = Date.now()): string {
   // An out-of-date source is still where the data comes from (its age follows).
   const current = info.sources.filter((s) => !s.stale);
   const names = [...new Set((current.length > 0 ? current : info.sources).map((s) => s.sourceName))];
-  const from = names.length > 0 ? names.join(' + ') : 'none';
+  const source = names.length > 0 ? names.join(' + ') : t('none|source');
   const verified = relativeAge(info.lastVerifiedAt, nowMs);
   const updated = relativeAge(info.lastUpdatedAt, nowMs);
-  if (verified) return `Source: ${from} · verified ${verified}`;
-  if (updated) return `Source: ${from} · updated ${updated}`;
-  return `Source: ${from}`;
+  if (verified) return t('Source: {source} · verified {age}', { source, age: verified });
+  if (updated) return t('Source: {source} · updated {age}', { source, age: updated });
+  return t('Source: {source}', { source });
 }
 
 /**
@@ -146,20 +147,23 @@ function clockText(ms: number): string {
  */
 export function verdictLine(evaluation: ArrivalEvaluation, access?: AccessLevel): string {
   if (access === 'customers') {
-    if (evaluation.verdict === 'review') return 'Customers only · status disputed';
-    if (evaluation.verdict === 'uncertain') return 'Customers only · fee not known';
-    return 'Customers only';
+    if (evaluation.verdict === 'review') return t('Customers only · status disputed');
+    if (evaluation.verdict === 'uncertain') return t('Customers only · fee not known');
+    return t('Customers only');
   }
   switch (evaluation.verdict) {
     case 'free':
-      return evaluation.freeUntilMs ? `Free now, until ${clockText(evaluation.freeUntilMs)}` : 'Free now';
+      return evaluation.freeUntilMs
+        ? t('Free now, until {time}', { time: clockText(evaluation.freeUntilMs) }) : t('Free now');
     case 'free_limited':
-      return evaluation.freeUntilMs ? `Free only until ${clockText(evaluation.freeUntilMs)}` : 'Free now, short stay only';
+      return evaluation.freeUntilMs
+        ? t('Free only until {time}', { time: clockText(evaluation.freeUntilMs) }) : t('Free now, short stay only');
     case 'paid':
-      return evaluation.freeFromMs ? `Paid now · free from ${clockText(evaluation.freeFromMs)}` : 'Paid now';
-    case 'closed':     return 'Closed now';
-    case 'restricted': return 'Not open to the public';
-    case 'review':     return 'Status disputed';
-    default:           return 'Fee not known';
+      return evaluation.freeFromMs
+        ? t('Paid now · free from {time}', { time: clockText(evaluation.freeFromMs) }) : t('Paid now');
+    case 'closed':     return t('Closed now');
+    case 'restricted': return t('Not open to the public');
+    case 'review':     return t('Status disputed');
+    default:           return t('Fee not known');
   }
 }

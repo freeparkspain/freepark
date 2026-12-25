@@ -7,6 +7,7 @@ import {
   RoutingProvider,
   ValhallaConfig,
 } from '../../types/navigation';
+import { t } from '../../i18n';
 import { OsrmApiService, OsrmHttpApiService } from './osrmApiService';
 import { mapOsrmToRoute } from './osrmMapper';
 import { ValhallaApiService, ValhallaHttpApiService } from './valhallaApiService';
@@ -63,9 +64,9 @@ export class OsrmNavigationRepository implements NavigationRepository {
     } catch (err) {
       // Preserve intentional cancellation so callers can ignore it silently.
       if (err instanceof Error && err.name === 'AbortError') throw err;
-      // NavigationError already carries a user-facing RU message.
+      // NavigationError already carries a user-facing message.
       if (err instanceof NavigationError) throw err;
-      throw new NavigationError('Could not build the route', true);
+      throw new NavigationError(t('Could not build the route'), true);
     }
   }
 }
@@ -85,7 +86,7 @@ export class ValhallaNavigationRepository implements NavigationRepository {
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err;
       if (err instanceof NavigationError) throw err;
-      throw new NavigationError('Could not build the route', true);
+      throw new NavigationError(t('Could not build the route'), true);
     }
   }
 }
@@ -108,7 +109,7 @@ export function createDefaultNavigationRepository(
   if (provider === 'valhalla') {
     return valhallaConfig
       ? new ValhallaNavigationRepository(new ValhallaHttpApiService(valhallaConfig))
-      : new UnconfiguredNavigationRepository('Routing is not configured: set EXPO_PUBLIC_VALHALLA_URL.');
+      : new UnconfiguredNavigationRepository(t('Routing is not configured: set EXPO_PUBLIC_VALHALLA_URL.'));
   }
   return new OsrmNavigationRepository(new OsrmHttpApiService(osrmConfig));
 }

@@ -1,4 +1,5 @@
 // ─── Map usability tuning (browsing + trip) ───────────────────────────────────
+import type { TextKey } from '../i18n';
 
 /** Parkings load by themselves once the map settles at/above this zoom. */
 export const AUTO_SEARCH_MIN_ZOOM = 14;
@@ -61,7 +62,7 @@ export const PARKING_FLY_MS = 600;
 export const MAX_SEARCH_ZONES = 32;
 
 /** In-view parkings the render budget could not draw → this hint. */
-export const TRUNCATED_HINT = 'Zoom in to see all parkings';
+export const TRUNCATED_HINT: TextKey = 'Zoom in to see all parkings';
 
 /** A Recent parking the current filter hides: its saved point is shown instead. */
-export const RECENT_HIDDEN_BY_FILTER_HINT = 'Hidden by your filter — showing its saved point.';
+export const RECENT_HIDDEN_BY_FILTER_HINT: TextKey = 'Hidden by your filter — showing its saved point.';

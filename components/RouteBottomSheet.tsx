@@ -8,6 +8,7 @@ import { useOverlayFrame } from '../hooks/useOverlayFrame';
 import { SelectedDestination, RouteInfo, LatLng } from '../types/parking';
 import { formatDistance, formatDuration, haversineDistance } from '../utils/geo';
 import { TRIP_PARKING_CONFIG } from '../constants/tripParking';
+import { t } from '../i18n';
 import { AppIcon, AppIconName } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 import {
@@ -108,16 +109,16 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   // the preview and the navigation session always share the same destination.
   const previewDisabled = !canNavigate || parkingAccessLoading;
   const startLabel = parkingAccessLoading
-    ? 'Preparing destination…'
+    ? t('Preparing destination…')
     : !canNavigate
-      ? 'No route provider configured'
-      : 'Start trip';
+      ? t('No route provider configured')
+      : t('Start trip');
   const startIcon: AppIconName = !canNavigate ? 'settings-outline' : 'navigate';
   const assistantHint = !TRIP_PARKING_CONFIG.suggestionsEnabled
-    ? 'Keep FreePark open while driving. Tap “Parking” on the way to see parkings around you.'
+    ? t('Keep FreePark open while driving. Tap “Parking” on the way to see parkings around you.')
     : destination?.type === 'parking'
-      ? 'Navigates to this parking and keeps alternatives ready. Keep FreePark open while driving.'
-      : 'Looks for free parking near your destination as you drive. Keep FreePark open while driving.';
+      ? t('Navigates to this parking and keeps alternatives ready. Keep FreePark open while driving.')
+      : t('Looks for free parking near your destination as you drive. Keep FreePark open while driving.');
 
   return (
     <Animated.View
@@ -153,7 +154,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
               onPress={onClose}
               hitSlop={CLOSE_HIT_SLOP}
               accessibilityRole="button"
-              accessibilityLabel="Close destination details"
+              accessibilityLabel={t('Close destination details')}
             >
               <AppIcon name="close" size={21} color="#64748B" />
             </TouchableOpacity>
@@ -181,11 +182,11 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 disabled={!onOpenDetails}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Hours and rules of this parking"
+                accessibilityLabel={t('Hours and rules of this parking')}
               >
                 {parkingFee.warn ? (
                   <Text style={styles.signWarning} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                    Check the signs on site
+                    {t('Check the signs on site')}
                   </Text>
                 ) : (
                   <Text style={styles.feeSource} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
@@ -195,7 +196,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 {onOpenDetails && (
                   <View style={styles.detailsLink}>
                     <Text style={styles.detailsLinkText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}>
-                      Hours & rules
+                      {t('Hours & rules')}
                     </Text>
                     <AppIcon name="chevron-forward" size={DETAILS_CHEVRON_SIZE} color={ACCENT} />
                   </View>
@@ -208,7 +209,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
             <View style={styles.accessRow}>
               <View style={styles.accessDot} />
               <Text style={styles.accessText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                {parkingAccessLoading ? 'Preparing route destination…' : parkingAccessLabel}
+                {parkingAccessLoading ? t('Preparing route destination…') : parkingAccessLabel}
               </Text>
             </View>
           )}
@@ -217,19 +218,19 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
             <>
               {straightDist !== null ? (
                 <Text style={styles.distance} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                  {formatDistance(straightDist / 1000)} straight line
+                  {t('{distance} straight line', { distance: formatDistance(straightDist / 1000) })}
                 </Text>
               ) : locationDenied ? (
                 <TouchableOpacity
                   onPress={onRequestLocation}
                   activeOpacity={0.7}
                   accessibilityRole="button"
-                  accessibilityLabel="Location is off. Tap to turn on."
+                  accessibilityLabel={t('Location is off. Tap to turn on.')}
                 >
                   <View style={styles.locationHint}>
                     <AppIcon name="location-outline" size={17} color="#92400E" />
                     <Text style={styles.locationHintText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                      Location is off. Tap to turn on.
+                      {t('Location is off. Tap to turn on.')}
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -237,7 +238,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 <View style={styles.inlineStatus}>
                   <AppIcon name="locate-outline" size={16} color="#64748B" />
                   <Text style={styles.distanceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                    Locating you…
+                    {t('Locating you…')}
                   </Text>
                 </View>
               )}
@@ -262,7 +263,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 accessibilityRole="button"
               >
                 <ButtonLabel style={[styles.previewLink, previewDisabled && styles.previewLinkDisabled]}>
-                  Preview route first
+                  {t('Preview route first')}
                 </ButtonLabel>
               </TouchableOpacity>
             </>
@@ -272,7 +273,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
             <View style={styles.calculating}>
               <AppIcon name="time-outline" size={17} color="#64748B" />
               <Text style={styles.calculatingText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                Building route…
+                {t('Building route…')}
               </Text>
             </View>
           )}
@@ -282,7 +283,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
               <View style={styles.errorBox}>
                 <AppIcon name="warning-outline" size={17} color="#92400E" />
                 <Text style={styles.errorText} numberOfLines={3} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                  {routeError || 'Route unavailable'}
+                  {routeError || t('Route unavailable')}
                 </Text>
               </View>
               <TouchableOpacity
@@ -292,7 +293,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 accessibilityRole="button"
               >
                 <AppIcon name="refresh-outline" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-                <ButtonLabel style={styles.routeBtnText} fit>Try again</ButtonLabel>
+                <ButtonLabel style={styles.routeBtnText} fit>{t('Try again')}</ButtonLabel>
               </TouchableOpacity>
             </>
           )}
@@ -302,12 +303,12 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
               <View style={styles.etaRow}>
                 <View style={styles.etaCard}>
                   <ButtonLabel style={styles.etaValue} fit>{formatDistance(routeInfo.distance)}</ButtonLabel>
-                  <ButtonLabel style={styles.etaLabel}>distance</ButtonLabel>
+                  <ButtonLabel style={styles.etaLabel} fit>{t('distance')}</ButtonLabel>
                 </View>
                 <View style={styles.etaSep} />
                 <View style={styles.etaCard}>
                   <ButtonLabel style={styles.etaValue} fit>{formatDuration(routeInfo.duration)}</ButtonLabel>
-                  <ButtonLabel style={styles.etaLabel}>travel time</ButtonLabel>
+                  <ButtonLabel style={styles.etaLabel} fit>{t('travel time')}</ButtonLabel>
                 </View>
               </View>
               {routingNote && (
@@ -322,7 +323,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 accessibilityRole="button"
               >
                 <AppIcon name="navigate" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-                <ButtonLabel style={styles.routeBtnText} fit>Start trip</ButtonLabel>
+                <ButtonLabel style={styles.routeBtnText} fit>{t('Start trip')}</ButtonLabel>
               </TouchableOpacity>
             </>
           )}

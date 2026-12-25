@@ -1,5 +1,6 @@
 import { LatLng } from '../../types/parking';
 import { NavigationError, NavigationRoute, NavigationStep } from '../../types/navigation';
+import { t } from '../../i18n';
 import { OsrmRouteResponse, OsrmStep } from './osrmTypes';
 import { decodePolyline6 } from './polyline';
 import { generateInstruction } from './instructionGenerator';
@@ -7,7 +8,7 @@ import { sanitizeRouteCoordinates } from '../../navigation/services/routeValidat
 
 // ─── OSRM JSON → domain NavigationRoute ───────────────────────────────────────
 // The single boundary where the raw wire format is translated into the app's
-// own models. Throws NavigationError (RU, user-facing) for every "no usable
+// own models. Throws NavigationError (user-facing, in the app's language) for every "no usable
 // route" condition so the caller never has to inspect OSRM internals.
 
 // A car can't cross open water — but OSRM's driving profile still routes over
@@ -62,20 +63,20 @@ function mapSingleOsrmRoute(
     !Number.isFinite(route.distance) || route.distance < 0 ||
     !Number.isFinite(route.duration) || route.duration < 0
   ) {
-    throw new NavigationError('The route data is invalid', false);
+    throw new NavigationError(t('The route data is invalid'), false);
   }
   if (!route.geometry || route.geometry.length === 0) {
-    throw new NavigationError('The server returned an empty route', false);
+    throw new NavigationError(t('The server returned an empty route'), false);
   }
   if (route.distance > MAX_ROUTE_DISTANCE_METERS) {
-    throw new NavigationError('Destination is too far away for in-app navigation', false);
+    throw new NavigationError(t('Destination is too far away for in-app navigation'), false);
   }
 
   // Decode, then validate/sanitize: drop NaN/Infinity/out-of-range points and
   // consecutive duplicates so nothing corrupt reaches the polylines or camera.
   const points = sanitizeRouteCoordinates(decodePolyline6(route.geometry));
   if (points.length < 2) {
-    throw new NavigationError('The route data is invalid', false);
+    throw new NavigationError(t('The route data is invalid'), false);
   }
 
   const steps: NavigationStep[] = [];
@@ -90,11 +91,11 @@ function mapSingleOsrmRoute(
   if (steps.length === 0) {
     // Geometry without steps can still be drawn, but there is nothing to guide
     // with — treat as unusable for turn-by-turn.
-    throw new NavigationError('No step-by-step directions for this route', false);
+    throw new NavigationError(t('No step-by-step directions for this route'), false);
   }
 
   if (ferryDistanceMeters > MAX_FERRY_LEG_METERS) {
-    throw new NavigationError('This route requires a long sea crossing and is not supported', false);
+    throw new NavigationError(t('This route requires a long sea crossing and is not supported'), false);
   }
 
   return {
@@ -108,10 +109,10 @@ function mapSingleOsrmRoute(
 /** Select the shortest valid OSRM alternative; duration breaks equal distances. */
 export function mapOsrmToRoute(resp: OsrmRouteResponse): NavigationRoute {
   if (resp.code === 'NoRoute') {
-    throw new NavigationError('No route found', false);
+    throw new NavigationError(t('No route found'), false);
   }
   if (resp.code !== 'Ok' || !resp.routes || resp.routes.length === 0) {
-    throw new NavigationError('No route found', false);
+    throw new NavigationError(t('No route found'), false);
   }
 
   const ranked = resp.routes
@@ -142,5 +143,5 @@ export function mapOsrmToRoute(resp: OsrmRouteResponse): NavigationRoute {
       if (error instanceof NavigationError && !firstError) firstError = error;
     }
   }
-  throw firstError ?? new NavigationError('No route found', false);
+  throw firstError ?? new NavigationError(t('No route found'), false);
 }

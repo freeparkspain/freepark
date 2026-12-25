@@ -7,7 +7,7 @@ import { ValhallaRouteResponse } from '../services/navigation/valhallaTypes';
 import { NavigationError, NavigationRoute, RouteRequestOptions } from '../types/navigation';
 import { ROUTING_HEADING_CONFIG } from '../constants/navigation';
 
-const cfg = { baseUrl: 'http://valhalla:8002', requestTimeoutMs: 1_000, language: 'en-US' };
+const cfg = { baseUrl: 'http://valhalla:8002', requestTimeoutMs: 1_000 };
 const a = { latitude: 36.72, longitude: -4.42 };
 const b = { latitude: 36.73, longitude: -4.41 };
 
@@ -17,7 +17,7 @@ const fakeRoute: NavigationRoute = {
 
 describe('Valhalla request — origin heading', () => {
   it('sets heading + tolerance on the origin only', () => {
-    const body = JSON.parse(buildValhallaRouteRequest(cfg, a, b, { originHeadingDegrees: 365.4 }));
+    const body = JSON.parse(buildValhallaRouteRequest(a, b, { originHeadingDegrees: 365.4 }));
     expect(body.locations[0]).toMatchObject({
       heading: 5,
       heading_tolerance: ROUTING_HEADING_CONFIG.valhallaHeadingToleranceDegrees,
@@ -26,7 +26,7 @@ describe('Valhalla request — origin heading', () => {
   });
 
   it('omits heading when unknown', () => {
-    const body = JSON.parse(buildValhallaRouteRequest(cfg, a, b, { originHeadingDegrees: null }));
+    const body = JSON.parse(buildValhallaRouteRequest(a, b, { originHeadingDegrees: null }));
     expect(body.locations[0].heading).toBeUndefined();
     expect(body.locations[0].heading_tolerance).toBeUndefined();
   });

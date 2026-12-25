@@ -13,6 +13,7 @@ import { RecentPlacesList } from "./RecentPlacesList";
 import {
   CONTROL_FONT_SIZE, CONTROL_HEIGHT, CONTROL_ICON_SIZE, MAX_FONT_SCALE_BODY, MAX_FONT_SCALE_CONTROL, MIN_TAP_TARGET,
 } from "../constants/ui";
+import { t } from "../i18n";
 import { useParkingStore } from "../store/useParkingStore";
 import { RecentPlace } from "../types/recentPlaces";
 import {
@@ -118,7 +119,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       } catch (err) {
         if (!latestRequest.isCurrent(requestId)) return [];
         console.warn("[SearchBar] fetch failed:", err);
-        setError("Could not load results. Try again.");
+        setError(t("Could not load results. Try again."));
         setResults([]);
         return [];
       } finally {
@@ -191,7 +192,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           onPress={handleSubmit}
           hitSlop={ICON_HIT_SLOP}
           accessibilityRole="button"
-          accessibilityLabel="Search destination"
+          accessibilityLabel={t("Search destination")}
         >
           <AppIcon
             name="search-outline"
@@ -205,7 +206,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           // No platform padding: the row's fixed height centres the text.
           style={{ fontSize: CONTROL_FONT_SIZE, paddingVertical: 0, minWidth: 0 }}
           maxFontSizeMultiplier={MAX_FONT_SCALE_CONTROL}
-          placeholder="Search address"
+          placeholder={t("Search address")}
           placeholderTextColor="#9CA3AF"
           value={query}
           onChangeText={handleChangeText}
@@ -228,7 +229,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             onPress={handleClear}
             hitSlop={ICON_HIT_SLOP}
             accessibilityRole="button"
-            accessibilityLabel="Clear search"
+            accessibilityLabel={t("Clear search")}
           >
             <AppIcon
               name="close-circle-outline"

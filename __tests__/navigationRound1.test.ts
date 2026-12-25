@@ -137,7 +137,7 @@ describe('OSRM heading fallback (item 6)', () => {
 describe('heading rounding (nit)', () => {
   it('rounds before wrapping: 359.6° → 0, never 360', () => {
     const body = JSON.parse(buildValhallaRouteRequest(
-      { baseUrl: 'x', requestTimeoutMs: 1, language: 'en-US' }, east(0), east(100), { originHeadingDegrees: 359.6 },
+      east(0), east(100), { originHeadingDegrees: 359.6 },
     ));
     expect(body.locations[0].heading).toBe(0);
     expect(buildOsrmRouteUrl({ baseUrl: 'x', requestTimeoutMs: 1 }, east(0), east(100), { originHeadingDegrees: 359.6 }))

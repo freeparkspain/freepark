@@ -1,3 +1,4 @@
+import { setLanguage } from '../i18n';
 import fixture from './fixtures/valhalla-route-malaga.json';
 import { mapValhallaManeuverType, mapValhallaToRoute } from '../services/navigation/valhallaMapper';
 import { buildValhallaRouteRequest } from '../services/navigation/valhallaApiService';
@@ -68,25 +69,31 @@ describe('Valhalla errors and request', () => {
     expect(mapValhallaManeuverType(99)).toEqual({ type: 'continue', modifier: null });
   });
 
-  it('builds a POST body with break locations and the configured language', () => {
-    const body = JSON.parse(buildValhallaRouteRequest(
-      { baseUrl: 'http://valhalla:8002', requestTimeoutMs: 1_000, language: 'en-US' },
+  it('asks for the instructions in the language of the app', () => {
+    const request = () => JSON.parse(buildValhallaRouteRequest(
       { latitude: 36.72, longitude: -4.42 },
       { latitude: 36.73, longitude: -4.41 },
     ));
+    const body = request();
     expect(body).toMatchObject({
       costing: 'auto',
       units: 'kilometers',
       locations: [{ lat: 36.72, lon: -4.42, type: 'break' }, { lat: 36.73, lon: -4.41, type: 'break' }],
       directions_options: { language: 'en-US' },
     });
+    setLanguage('de');
+    try {
+      expect(request()).toMatchObject({ language: 'de-DE', directions_options: { language: 'de-DE' } });
+    } finally {
+      setLanguage('en');
+    }
   });
 });
 
 describe('routing provider wiring', () => {
   it('uses Valhalla when configured', () => {
     expect(createDefaultNavigationRepository('valhalla', { baseUrl: 'x', requestTimeoutMs: 1 }, {
-      baseUrl: 'http://valhalla:8002', requestTimeoutMs: 1_000, language: 'en-US',
+      baseUrl: 'http://valhalla:8002', requestTimeoutMs: 1_000,
     })).toBeInstanceOf(ValhallaNavigationRepository);
   });
 

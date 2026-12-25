@@ -158,8 +158,6 @@ export interface RoutingConfig {
 export interface ValhallaConfig {
   baseUrl: string;
   requestTimeoutMs: number;
-  /** BCP-47 language for Valhalla's maneuver instructions. */
-  language: string;
 }
 
 /**

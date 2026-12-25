@@ -10,7 +10,8 @@ import { BBox, LatLng, OsmParking } from '../../types/parking';
 import { parkingName } from '../../utils/parking';
 import { evaluateParking, sourceLine } from '../../utils/parkingFee';
 import { ApiError, FreeParkApi, isAbortError } from '../api/freeparkApi';
-import { dtoToParking } from './parkingDataProvider';
+import { dtoToParking } from './parkingDataProvider';
+import { TextKey, t } from '../../i18n';
 
 // ─── Where trip recommendations come from ────────────────────────────────────
 //   BackendCandidateSource  → POST /parking/along-route (PostGIS corridor search)
@@ -127,7 +128,7 @@ export class LocalCandidateSource implements TripCandidateSource {
   constructor(
     private readonly getParkings: () => OsmParking[],
     private readonly fetchArea: AreaFetcher | null = null,
-    private readonly notice: string | null = null,
+    private readonly notice: TextKey | null = null,
   ) {}
 
   /** At most ONE area fetch per destination — never per GPS update. */
@@ -200,8 +201,8 @@ export class LocalCandidateSource implements TripCandidateSource {
       });
     }
     const notice = this.areaError && candidates.length === 0
-      ? 'OpenStreetMap servers did not answer, so only parkings already loaded on this phone were checked.'
-      : this.notice;
+      ? t('OpenStreetMap servers did not answer, so only parkings already loaded on this phone were checked.')
+      : this.notice && t(this.notice);
     return { candidates, parkings, origin: 'local', notice };
   }
 }
@@ -222,10 +223,10 @@ export class FallbackCandidateSource implements TripCandidateSource {
     } catch (error) {
       if (isAbortError(error)) throw error;
       const result = await this.fallback.find(query, signal);
-      const reason = error instanceof ApiError && error.kind === 'timeout'
-        ? 'FreePark server timed out'
-        : 'FreePark server unavailable';
-      return { ...result, notice: `${reason} — suggestions use parkings loaded on this device (unverified).` };
+      const notice = error instanceof ApiError && error.kind === 'timeout'
+        ? t('FreePark server timed out — suggestions use parkings loaded on this device (unverified).')
+        : t('FreePark server unavailable — suggestions use parkings loaded on this device (unverified).');
+      return { ...result, notice };
     }
   }
 }

@@ -24,6 +24,9 @@ import { MAX_FONT_SCALE_BODY, MAX_READING_WIDTH, MIN_TAP_TARGET } from '../const
 import { confirmationExpired, evaluateParking, needsSignCheck, osmElementIdOf, sourceLine, verdictLine } from '../utils/parkingFee';
 import { ageWithDate, dueWithDate, isoDay, statusChangeText } from '../utils/parkingDetailsText';
 import { formatStayLength } from '../utils/formatStay';
+import { formatDay } from '../i18n/format';
+import { translateDataParagraph, translateDataText, translateMaxStay, translateSchedule } from '../i18n/dataText';
+import { TextKey, t, tn } from '../i18n';
 import { parkingDisplayName } from '../utils/parking';
 import { useParkingStore } from '../store/useParkingStore';
 import { ButtonLabel } from '../components/ButtonLabel';
@@ -74,12 +77,13 @@ const Section: React.FC<SectionProps> = ({ title, children }) => (
 
 const CLAIM_LABEL = { free: 'free', paid: 'paid', conditional: 'paid at some times', unknown: 'no fee information' } as const;
 
-/** "2026-12-02", or a dash when the date is missing. */
+/** "2026-12-02" (in the language's own order), or a dash when the date is missing. */
 function formatDate(iso: string | null): string {
-  return isoDay(iso) ?? '—';
+  const day = isoDay(iso);
+  return day ? formatDay(day) : '—';
 }
 
-const REPORT_OPTIONS: { value: ReportedStatus; label: string }[] = [
+const REPORT_OPTIONS: { value: ReportedStatus; label: TextKey }[] = [
   { value: 'free', label: 'It is free' },
   { value: 'paid', label: 'It is paid' },
   { value: 'conditional', label: 'Paid only at certain times' },
@@ -102,7 +106,7 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
         comment: comment.trim() || undefined,
         installId: await getInstallId(),
       });
-      setState({ kind: 'sent', message: response.message });
+      setState({ kind: 'sent', message: translateDataText(response.message) });
     } catch (error) {
       setState({ kind: 'error', message: describeApiError(error) });
     }
@@ -120,7 +124,7 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
   return (
     <View className="py-2">
       <Text className="text-sm text-gray-600 mb-2" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-        What do the signs say here? A moderator checks reports before they can change the fee status. Several reports that disagree mark it for review.
+        {t('What do the signs say here? A moderator checks reports before they can change the fee status. Several reports that disagree mark it for review.')}
       </Text>
       {REPORT_OPTIONS.map((option) => (
         <TouchableOpacity
@@ -137,7 +141,7 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
             color={choice === option.value ? '#007AFF' : '#94A3B8'}
           />
           <Text className="ml-2 flex-1 text-sm text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-            {option.label}
+            {t(option.label)}
           </Text>
         </TouchableOpacity>
       ))}
@@ -147,7 +151,7 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
         maxLength={500}
         multiline
         maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}
-        placeholder="Optional: e.g. sign reads 'Mon–Fri 9–14 pay, otherwise free'"
+        placeholder={t("Optional: e.g. sign reads 'Mon–Fri 9–14 pay, otherwise free'")}
         className="mt-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800"
         style={{ minHeight: 64, textAlignVertical: 'top' }}
       />
@@ -164,11 +168,11 @@ const ReportForm: React.FC<{ parkingId: string }> = ({ parkingId }) => {
       >
         {state.kind === 'sending'
           ? <ActivityIndicator color="#fff" />
-          : <ButtonLabel className="text-white font-bold text-sm">Send report</ButtonLabel>}
+          : <ButtonLabel className="text-white font-bold text-sm">{t('Send report')}</ButtonLabel>}
       </TouchableOpacity>
       {!choice && (
         <Text className="mt-1 text-xs text-gray-500 text-center" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-          Pick one option to send.
+          {t('Pick one option to send.')}
         </Text>
       )}
     </View>
@@ -203,7 +207,7 @@ export const ParkingDetailsScreen: React.FC = () => {
       })
       .catch((error: unknown) => {
         if (isAbortError(error)) return;
-        setLoadState({ loading: false, error: `${describeApiError(error)} Showing the data loaded earlier.` });
+        setLoadState({ loading: false, error: t('{error} Showing the data loaded earlier.', { error: describeApiError(error) }) });
       });
     return () => controller.abort();
   }, [fromServer, parkingId]);
@@ -218,7 +222,7 @@ export const ParkingDetailsScreen: React.FC = () => {
     return (
       <View className="flex-1 items-center justify-center bg-white px-8">
         <Text className="text-gray-600 text-base text-center" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-          This parking is no longer loaded. Go back and search the area again.
+          {t('This parking is no longer loaded. Go back and search the area again.')}
         </Text>
       </View>
     );
@@ -237,8 +241,10 @@ export const ParkingDetailsScreen: React.FC = () => {
 
   // Same wording as the destination sheet on the map.
   const verdict = verdictLine(evaluation, info.access);
-  const reliability = `Confidence ${Math.round(info.confidence * 100)}% · ${info.verified ? 'verified' : 'not verified'}`
-    + (info.stale ? ' · data out of date' : '');
+  const reliability = t(
+    info.verified ? 'Confidence {percent}% · verified' : 'Confidence {percent}% · not verified',
+    { percent: Math.round(info.confidence * 100) },
+  ) + (info.stale ? ` · ${t('data out of date')}` : '');
   const maxStay = describeMaxStay(info.maxStay);
   const access = describeAccess(info.access);
   const feeLines = describeFeeRule(info.feeRule);
@@ -261,7 +267,7 @@ export const ParkingDetailsScreen: React.FC = () => {
           </Text>
           <View className="rounded-full px-3 py-1 mt-1" style={{ backgroundColor: tone.badgeBg, maxWidth: '45%' }}>
             <ButtonLabel className="text-xs font-semibold" style={{ color: tone.badgeText }} fit numberOfLines={2}>
-              {tone.label}
+              {t(tone.label)}
             </ButtonLabel>
           </View>
         </View>
@@ -273,13 +279,13 @@ export const ParkingDetailsScreen: React.FC = () => {
             style={{ color: tone.badgeText }}
             maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}
           >
-            Can I park here for free?
+            {t('Can I park here for free?')}
           </Text>
           <Text className="mt-1 text-[20px] font-extrabold text-gray-900" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
             {verdict}
           </Text>
           <Text className="mt-1 text-sm text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-            {explanation.caution ? `${explanation.text} ${explanation.caution}` : explanation.text}
+            {explanation.caution ? `${t(explanation.text)} ${t(explanation.caution)}` : t(explanation.text)}
           </Text>
         </View>
 
@@ -287,7 +293,7 @@ export const ParkingDetailsScreen: React.FC = () => {
           <View className="flex-row items-center gap-2 mt-3">
             <ActivityIndicator size="small" />
             <Text className="text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-              Updating from the FreePark server…
+              {t('Updating from the FreePark server…')}
             </Text>
           </View>
         )}
@@ -300,50 +306,50 @@ export const ParkingDetailsScreen: React.FC = () => {
           <View className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 flex-row gap-2">
             <AppIcon name="warning-outline" size={18} color="#B45309" />
             <Text className="flex-1 text-sm text-amber-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-              Check the signs on site. Road signs always take precedence over this app.
+              {t('Check the signs on site. Road signs always take precedence over this app.')}
             </Text>
           </View>
         )}
         <View className="mt-3 flex-row gap-2 px-1">
           <AppIcon name="information-circle-outline" size={18} color="#475569" />
           <Text className="flex-1 text-xs text-slate-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-            FreePark shows where parking exists. It does not know whether a space is free right now.
+            {t('FreePark shows where parking exists. It does not know whether a space is free right now.')}
           </Text>
         </View>
 
         {/* 4. Rules */}
-        <Section title="When is it paid?">
+        <Section title={t('When is it paid?')}>
           {!hasRules && (
-            <InfoRow icon="document-text-outline" label="Fee" value="No fee rules are known for this parking." />
+            <InfoRow icon="document-text-outline" label={t('Fee')} value={t('No fee rules are known for this parking.')} />
           )}
           {feeLines.map((line) => (
             // "Free." alone would mislead: here it is free for customers only.
             <InfoRow
               key={line}
               icon="cash-outline"
-              label={info.access === 'customers' ? 'Fee for customers' : 'Fee'}
-              value={line}
+              label={t(info.access === 'customers' ? 'Fee for customers' : 'Fee')}
+              value={translateDataText(line)}
             />
           ))}
           {info.priceText && (
-            <InfoRow icon="pricetag-outline" label="Price (as published by the source)" value={info.priceText} />
+            <InfoRow icon="pricetag-outline" label={t('Price (as published by the source)')} value={info.priceText} />
           )}
-          {maxStay && <InfoRow icon="hourglass-outline" label="Maximum stay" value={maxStay} />}
+          {maxStay && <InfoRow icon="hourglass-outline" label={t('Maximum stay')} value={translateMaxStay(maxStay)} />}
           {info.requiresDisc && (
-            <InfoRow icon="disc-outline" label="Parking disc" value="Required (disco horario)" />
+            <InfoRow icon="disc-outline" label={t('Parking disc')} value={t('Required (disco horario)')} />
           )}
-          {access && <InfoRow icon="people-outline" label="Who can park" value={access} />}
+          {access && <InfoRow icon="people-outline" label={t('Who can park')} value={translateDataText(access)} />}
           {info.openingHours && (
-            <InfoRow icon="time-outline" label="Open hours" value={humanizeSchedule(info.openingHours)} />
+            <InfoRow icon="time-outline" label={t('Open hours')} value={translateSchedule(humanizeSchedule(info.openingHours))} />
           )}
           {info.capacity !== null && (
-            <InfoRow icon="car-outline" label="Spaces (per source)" value={`${info.capacity} spaces`} />
+            <InfoRow icon="car-outline" label={t('Spaces (per source)')} value={tn('{count} spaces', info.capacity)} />
           )}
           {evaluation.reasons.length > 0 && (
             <InfoRow
               icon="help-circle-outline"
-              label={`For a ${formatStayLength(minStayMinutes)} stay starting now`}
-              value={evaluation.reasons.join(' ')}
+              label={t('For a {duration} stay starting now', { duration: formatStayLength(minStayMinutes) })}
+              value={evaluation.reasons.map(translateDataText).join(' ')}
             />
           )}
         </Section>
@@ -358,7 +364,7 @@ export const ParkingDetailsScreen: React.FC = () => {
         >
           <View className="flex-1 pr-2">
             <Text className="text-sm font-bold text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-              Where this information comes from
+              {t('Where this information comes from')}
             </Text>
             <Text className="text-xs text-gray-500 mt-0.5" numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
               {sourceLine(info, now)}
@@ -369,49 +375,51 @@ export const ParkingDetailsScreen: React.FC = () => {
         {dataOpen && (
           <>
             {/* Reliability */}
-            <Section title="How sure are we?">
-              <InfoRow icon="shield-half-outline" label="Reliability of this data" value={reliability} />
-              {info.reasons.map((reason) => <InfoRow key={reason} icon="checkmark-outline" label="Why" value={reason} />)}
+            <Section title={t('How sure are we?')}>
+              <InfoRow icon="shield-half-outline" label={t('Reliability of this data')} value={reliability} />
+              {info.reasons.map((reason) => (
+                <InfoRow key={reason} icon="checkmark-outline" label={t('Why')} value={translateDataText(reason)} />
+              ))}
               {info.conflicts.map((conflict) => (
-                <InfoRow key={conflict} icon="git-compare-outline" label="Sources disagree" value={conflict} />
+                <InfoRow key={conflict} icon="git-compare-outline" label={t('Sources disagree')} value={translateDataText(conflict)} />
               ))}
             </Section>
 
             {/* Freshness */}
-            <Section title="How recent is this?">
+            <Section title={t('How recent is this?')}>
               <InfoRow
                 icon="shield-checkmark-outline"
-                label="Last confirmed"
-                value={ageWithDate(info.lastVerifiedAt, now) ?? 'Never confirmed'}
+                label={t('Last confirmed')}
+                value={ageWithDate(info.lastVerifiedAt, now) ?? t('Never confirmed')}
               />
               <InfoRow
                 icon="refresh-outline"
-                label="Last source update"
-                value={ageWithDate(info.lastUpdatedAt, now) ?? 'Unknown'}
+                label={t('Last source update')}
+                value={ageWithDate(info.lastUpdatedAt, now) ?? t('Unknown')}
               />
-              <InfoRow icon="calendar-outline" label="Next check due" value={dueWithDate(info.validUntil, now) ?? '—'} />
+              <InfoRow icon="calendar-outline" label={t('Next check due')} value={dueWithDate(info.validUntil, now) ?? '—'} />
             </Section>
 
             {/* Sources */}
-            <Section title="Sources">
-              {info.sources.length === 0 && <InfoRow icon="alert-circle-outline" label="Source" value="No source data." />}
+            <Section title={t('Sources')}>
+              {info.sources.length === 0 && <InfoRow icon="alert-circle-outline" label={t('Source')} value={t('No source data.')} />}
               {info.sources.map((source) => (
                 <View key={`${source.sourceId}:${source.externalId}`} className="py-3 border-b border-gray-100">
                   <Text className="text-sm font-semibold text-gray-800" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                    {source.sourceName}{source.stale ? ' (out of date)' : ''}
+                    {source.stale ? t('{source} (out of date)', { source: source.sourceName }) : source.sourceName}
                   </Text>
                   <Text className="text-xs text-gray-700 mt-0.5" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                    Says: {CLAIM_LABEL[source.claim]}
+                    {t('Says: {claim}', { claim: t(CLAIM_LABEL[source.claim]) })}
                   </Text>
                   {source.evidence.slice(0, 4).map((line) => (
                     <Text key={line} className="text-xs text-gray-600 mt-0.5" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                      • {line}
+                      • {translateDataText(line)}
                     </Text>
                   ))}
                   <Text className="text-xs text-gray-500 mt-1" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                    Fetched {formatDate(source.fetchedAt)}
-                    {source.observedAt ? ` · changed ${formatDate(source.observedAt)}` : ''}
-                    {source.surveyedAt ? ` · surveyed ${formatDate(source.surveyedAt)}` : ''}
+                    {t('Fetched {date}', { date: formatDate(source.fetchedAt) })}
+                    {source.observedAt ? ` · ${t('changed {date}', { date: formatDate(source.observedAt) })}` : ''}
+                    {source.surveyedAt ? ` · ${t('surveyed {date}', { date: formatDate(source.surveyedAt) })}` : ''}
                   </Text>
                   {(source.attribution || source.license) && (
                     <Text className="text-xs text-gray-500" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
@@ -426,7 +434,7 @@ export const ParkingDetailsScreen: React.FC = () => {
                       style={{ minHeight: MIN_TAP_TARGET }}
                     >
                       <Text className="text-xs text-blue-600" numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-                        {/openstreetmap\.org/.test(source.url) ? 'Open in OpenStreetMap' : source.url}
+                        {/openstreetmap\.org/.test(source.url) ? t('Open in OpenStreetMap') : source.url}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -436,13 +444,13 @@ export const ParkingDetailsScreen: React.FC = () => {
 
             {/* History */}
             {history.length > 0 && (
-              <Section title="Changes over time">
+              <Section title={t('Changes over time')}>
                 {history.map((entry) => (
                   <InfoRow
                     key={`${entry.changedAt}-${entry.newStatus}`}
                     icon="git-commit-outline"
                     label={`${formatDate(entry.changedAt)} · ${entry.actor}`}
-                    value={`${statusChangeText(entry.oldStatus, entry.newStatus)}. ${entry.reason}`}
+                    value={`${statusChangeText(entry.oldStatus, entry.newStatus)}. ${translateDataParagraph(entry.reason)}`}
                   />
                 ))}
               </Section>
@@ -451,16 +459,16 @@ export const ParkingDetailsScreen: React.FC = () => {
         )}
 
         {/* 6. Report */}
-        <Section title="Report a mistake">
+        <Section title={t('Report a mistake')}>
           {fromServer ? (
             <ReportForm parkingId={parking.id} />
           ) : (
             <View className="py-3">
               <Text className="text-sm text-gray-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
                 {freeParkApi.configured
-                  ? 'This parking comes straight from OpenStreetMap, so reports are not available for it.'
-                  : 'Reports need the FreePark server, which is not configured in this build.'}
-                {osmUrl ? ' You can correct the data in OpenStreetMap:' : ''}
+                  ? t('This parking comes straight from OpenStreetMap, so reports are not available for it.')
+                  : t('Reports need the FreePark server, which is not configured in this build.')}
+                {osmUrl ? ` ${t('You can correct the data in OpenStreetMap:')}` : ''}
               </Text>
               {osmUrl && (
                 <TouchableOpacity
@@ -469,7 +477,7 @@ export const ParkingDetailsScreen: React.FC = () => {
                   className="justify-center"
                   style={{ minHeight: MIN_TAP_TARGET }}
                 >
-                  <Text className="text-sm text-blue-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>Open in OpenStreetMap</Text>
+                  <Text className="text-sm text-blue-600" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('Open in OpenStreetMap')}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -477,7 +485,7 @@ export const ParkingDetailsScreen: React.FC = () => {
         </Section>
 
         <Text className="text-xs text-gray-500 mt-6" maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>
-          Map data © OpenStreetMap contributors (ODbL). Official data: as credited above.
+          {t('Map data © OpenStreetMap contributors (ODbL). Official data: as credited above.')}
         </Text>
       </View>
     </ScrollView>

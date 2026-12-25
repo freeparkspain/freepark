@@ -2,7 +2,8 @@ import { ParkingDto } from '../../shared/api/contract';
 import { BBox, OsmParking } from '../../types/parking';
 import { fetchParkingData } from '../overpassService';
 import { ApiError, FreeParkApi, freeParkApi, isAbortError } from '../api/freeparkApi';
-import { API_VIEWPORT_LIMIT } from '../../constants/api';
+import { API_VIEWPORT_LIMIT } from '../../constants/api';
+import { t } from '../../i18n';
 
 // ─── ParkingDataProvider ──────────────────────────────────────────────────────
 // Isolates the parking data SOURCE behind an interface:
@@ -76,7 +77,7 @@ export class BackendParkingDataProvider implements ParkingDataProvider {
     return {
       items: response.items.map((dto) => dtoToParking(dto, fetchedAt)),
       origin: 'backend',
-      notice: response.truncated ? 'Showing the first parkings found here — zoom in to see all.' : null,
+      notice: response.truncated ? t('Showing the first parkings found here — zoom in to see all.') : null,
       truncated: response.truncated,
     };
   }
@@ -101,7 +102,7 @@ export class FallbackParkingDataProvider implements ParkingDataProvider {
       const result = await this.fallback.loadViewport(bounds, signal, options);
       return {
         ...result,
-        notice: 'FreePark server unavailable — showing OpenStreetMap data directly (not verified).',
+        notice: t('FreePark server unavailable — showing OpenStreetMap data directly (not verified).'),
       };
     }
   }

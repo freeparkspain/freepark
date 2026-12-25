@@ -52,6 +52,14 @@ guidance; parkings around you are one tap away during the trip.
   Tapping a parking moves the camera to it with a card — **Drive here** or
   close — like tapping a place in Google Maps while navigating.
 
+## Languages
+
+English, Russian, Spanish, German and French: screens, turn instructions, voice
+and the explanations of the parking rules. The app follows the phone's language;
+**Map view (layers button) → Language** changes it. Names of streets and places,
+and notes written by a data source, stay as they are. The labels of the map
+itself follow the phone, not the app.
+
 ## A trip with FreePark
 
 1. Search an address (or long-press the map, or tap a parking) → **Start trip**.
@@ -115,7 +123,9 @@ services/api/freeparkApi.ts             Typed API client (timeouts, validated re
 services/parking/                       Data providers, trip candidate sources, details registry
 services/navigation/                    Valhalla + OSRM clients/mappers, repository (provider selection)
 services/overpassService.ts             Direct Overpass access (fallback / geometry / entrances)
-store/useParkingStore.ts                Zustand: fee filter, unverified opt-in, min stay, voice settings (persisted)
+i18n/                                   Five languages (en, ru, es, de, fr): texts, plurals, dates, voice tags,
+                                        translation of the shared rules' sentences (dataText.ts)
+store/useParkingStore.ts                Zustand: language, fee filter, unverified opt-in, min stay, voice settings (persisted)
 utils/parkingFee.ts                     Fee info / tone / evaluation for map parkings
 constants/                              feeTheme (status colours), ui (control sizes), mapDisplay (zones /
                                         markers, types), mapUx (auto-load, nearby list), tripParking (all

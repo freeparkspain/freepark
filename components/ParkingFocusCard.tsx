@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
 import { LayoutChangeEvent, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ParkingTone, TONE_STYLES } from '../constants/feeTheme';
-import { formatDistanceEn } from '../navigation/format';
+import { formatDistance } from '../navigation/format';
 import {
   ACTION_BUTTON_FONT_SIZE, ACTION_BUTTON_HEIGHT, ACTION_BUTTON_ICON_SIZE, ACTION_BUTTON_RADIUS, MAX_FONT_SCALE_BODY,
 } from '../constants/ui';
 import { useOverlayFrame } from '../hooks/useOverlayFrame';
+import { t } from '../i18n';
 import { AppIcon } from './AppIcon';
 import { ButtonLabel } from './ButtonLabel';
 
@@ -38,8 +39,9 @@ export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
   const frame = useOverlayFrame();
   const style = TONE_STYLES[tone];
   const facts = [
-    distanceFromCar !== null ? `${formatDistanceEn(distanceFromCar)} from you` : null,
-    walkToDestination !== null && walkToDestination > 30 ? `${formatDistanceEn(walkToDestination)} walk to destination` : null,
+    distanceFromCar !== null ? t('{distance} from you', { distance: formatDistance(distanceFromCar) }) : null,
+    walkToDestination !== null && walkToDestination > 30
+      ? t('{distance} walk to destination', { distance: formatDistance(walkToDestination) }) : null,
   ].filter(Boolean).join(' · ');
   return (
     <View
@@ -54,13 +56,13 @@ export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
           <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{name}</Text>
           <Text style={styles.kind} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{kindLabel}</Text>
         </View>
-        <TouchableOpacity onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close">
+        <TouchableOpacity onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Close')}>
           <AppIcon name="close" size={22} color="#64748B" />
         </TouchableOpacity>
       </View>
       <View style={styles.statusRow}>
         <View style={[styles.statusBadge, { backgroundColor: style.badgeBg }]}>
-          <ButtonLabel style={[styles.statusText, { color: style.badgeText }]} fit numberOfLines={2}>{style.label}</ButtonLabel>
+          <ButtonLabel style={[styles.statusText, { color: style.badgeText }]} fit numberOfLines={2}>{t(style.label)}</ButtonLabel>
         </View>
         <Text style={styles.verdict} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{verdict}</Text>
       </View>
@@ -68,11 +70,11 @@ export const ParkingFocusCard: React.FC<ParkingFocusCardProps> = ({
         <Text style={styles.facts} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{facts}</Text>
       )}
       {isTarget ? (
-        <Text style={styles.target} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>You are already heading here.</Text>
+        <Text style={styles.target} maxFontSizeMultiplier={MAX_FONT_SCALE_BODY}>{t('You are already heading here.')}</Text>
       ) : (
         <TouchableOpacity style={styles.drive} onPress={onDrive} activeOpacity={0.85} accessibilityRole="button">
           <AppIcon name="navigate" size={ACTION_BUTTON_ICON_SIZE} color="#FFFFFF" />
-          <ButtonLabel style={styles.driveText} fit>Drive here</ButtonLabel>
+          <ButtonLabel style={styles.driveText} fit>{t('Drive here')}</ButtonLabel>
         </TouchableOpacity>
       )}
     </View>

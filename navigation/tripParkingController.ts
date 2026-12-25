@@ -4,7 +4,9 @@ import { TripParkingConfig, VOICE_EVENT_CONFIG } from '../constants/tripParking'
 import { TripCandidateSource, remainingRoute } from '../services/parking/tripCandidates';
 import { describeApiError, isAbortError } from '../services/api/freeparkApi';
 import { OsmParking } from '../types/parking';
-import { formatDistanceEn } from './format';
+import { TextKey, t, tn } from '../i18n';
+import { translateDataText } from '../i18n/dataText';
+import { formatDistance } from './format';
 import {
   RankedTripCandidate,
   TripCandidate,
@@ -121,8 +123,8 @@ const OFF: TripSnapshot = {
   targetWalkMeters: null, searchStartsInMeters: null, refreshing: false, alternatives: 0, options: [], notice: null, error: null,
 };
 
-const ARRIVED_DESTINATION = 'You have arrived at your destination.';
-const ARRIVED_PARKING = 'You have arrived at the parking. Please check the signs before you leave the car.';
+const ARRIVED_DESTINATION: TextKey = 'You have arrived at your destination.';
+const ARRIVED_PARKING: TextKey = 'You have arrived at the parking. Please check the signs before you leave the car.';
 
 function sameSnapshot(a: TripSnapshot, b: TripSnapshot): boolean {
   if (a === b) return true;
@@ -148,10 +150,7 @@ const MAX_OPTIONS = 3;
 
 const minutes = (seconds: number) => Math.max(1, Math.round(seconds / 60));
 const walkMinutes = (meters: number) => minutes(meters / 1.25);
-const walkPhrase = (meters: number) => {
-  const m = walkMinutes(meters);
-  return `${m} minute${m === 1 ? '' : 's'} walk from your destination`;
-};
+const walkPhrase = (meters: number) => tn('{count} minutes walk from your destination', walkMinutes(meters));
 
 /** Round to 100 m so the "search starts in…" line does not change every tick. */
 const roundTo100 = (meters: number) => Math.max(0, Math.round(meters / 100) * 100);
@@ -252,30 +251,37 @@ export class TripParkingController {
     const lines: string[] = [];
     switch (tier) {
       case 'verified_free':
-        lines.push(candidate.status === 'conditional'
+        lines.push(t(candidate.status === 'conditional'
           ? 'Free when you arrive (time-limited rules apply) — confirmed by a reliable source.'
-          : 'Free when you arrive — confirmed by a reliable source.');
+          : 'Free when you arrive — confirmed by a reliable source.'));
         break;
       case 'unverified_free':
-        lines.push(this.settings.filter.includeUnverifiedFree
+        lines.push(t(this.settings.filter.includeUnverifiedFree
           ? 'Free according to OpenStreetMap only — not verified. Check the signs.'
-          : 'No verified free parking found — this one is free according to OpenStreetMap only. Check the signs.');
+          : 'No verified free parking found — this one is free according to OpenStreetMap only. Check the signs.'));
         break;
       case 'paid_fallback':
-        lines.push('No free parking found near your destination — this is the closest paid option.');
+        lines.push(t('No free parking found near your destination — this is the closest paid option.'));
         break;
       default:
-        lines.push('Matches your filter.');
+        lines.push(t('Matches your filter.'));
     }
-    lines.push(`≈ ${minutes(ranked.driveSeconds)} min drive · ${formatDistanceEn(candidate.walkMetersToDestination)} walk to ${this.destinationLabel()}`);
-    if (ranked.detourSeconds >= 60) lines.push(`+${minutes(ranked.detourSeconds)} min compared with driving straight there`);
+    lines.push(t('≈ {minutes} min drive · {distance} walk to {place}', {
+      minutes: minutes(ranked.driveSeconds),
+      distance: formatDistance(candidate.walkMetersToDestination),
+      place: this.destinationLabel(),
+    }));
+    if (ranked.detourSeconds >= 60) {
+      lines.push(t('+{minutes} min compared with driving straight there', { minutes: minutes(ranked.detourSeconds) }));
+    }
+    // The rules explain themselves in English (shared/): filter first, then translate.
     const extra = candidate.reasons.filter((reason) => !/unverified|check signs|check the signs|from your route|drive \(|walk$/i.test(reason));
-    lines.push(...extra.slice(0, 2));
+    lines.push(...extra.slice(0, 2).map(translateDataText));
     return lines;
   }
 
   private destinationLabel(): string {
-    return this.plan?.label ?? 'your destination';
+    return this.plan?.label ?? t('your destination');
   }
 
   private publish(): void {
@@ -411,7 +417,7 @@ export class TripParkingController {
     const advisor = this.advisor;
     const chosen = advisor.accept();
     if (!chosen) return;
-    await this.driveTo(chosen, advisor, 'Heading to the parking.');
+    await this.driveTo(chosen, advisor, t('Heading to the parking.'));
   }
 
   /**
@@ -442,13 +448,13 @@ export class TripParkingController {
     }
     const next = advisor.current?.candidate ?? null;
     if (next && advisor.accept()) {
-      this.port?.announce(`trip:next:${next.id}`, `Next parking: ${walkPhrase(next.walkMetersToDestination)}.`, { cooldownMs: 10 * 60_000 });
+      this.port?.announce(`trip:next:${next.id}`, t('Next parking: {walk}.', { walk: walkPhrase(next.walkMetersToDestination) }), { cooldownMs: 10 * 60_000 });
       await this.driveTo(next, advisor, null);
       return;
     }
     // Nothing else known yet.
     this.target = { kind: 'destination' };
-    this.notice = 'No other suitable parking found yet.';
+    this.notice = t('No other suitable parking found yet.');
     if (this.arrival === 'parking') {
       this.arrival = 'destination';
       this.advisor.requestRefresh();
@@ -456,8 +462,8 @@ export class TripParkingController {
       this.searchNow();
       return;
     }
-    this.port?.setArrivalMessage(ARRIVED_DESTINATION);
-    this.port?.announce('trip:back', 'No other suitable parking found. Heading to your destination.', { cooldownMs: 60_000 });
+    this.port?.setArrivalMessage(t(ARRIVED_DESTINATION));
+    this.port?.announce('trip:back', t('No other suitable parking found. Heading to your destination.'), { cooldownMs: 60_000 });
     if (this.plan) await this.navigateTo(this.plan.position);
     advisor.requestRefresh();
     this.publish();
@@ -469,8 +475,8 @@ export class TripParkingController {
     const at = this.progressNow();
     if (at) this.advisor.cancelAccept(at);
     this.target = { kind: 'destination' };
-    this.port?.setArrivalMessage(ARRIVED_DESTINATION);
-    this.port?.announce('trip:back', 'Heading back to your destination.', { cooldownMs: 30_000 });
+    this.port?.setArrivalMessage(t(ARRIVED_DESTINATION));
+    this.port?.announce('trip:back', t('Heading back to your destination.'), { cooldownMs: 30_000 });
     this.publish();
     await this.navigateTo(this.plan.position);
   }
@@ -501,7 +507,7 @@ export class TripParkingController {
     };
     const at = this.progressNow();
     if (this.advisor.accepted && at) this.advisor.cancelAccept(at);
-    await this.driveTo(candidate, this.advisor, 'Heading to the selected parking.');
+    await this.driveTo(candidate, this.advisor, t('Heading to the selected parking.'));
   }
 
   /** "End trip". */
@@ -554,7 +560,7 @@ export class TripParkingController {
     } else if (previous && sessionDestination && distanceMeters(previous.position, sessionDestination) < 50) {
       this.plan = previous;
     } else {
-      this.plan = sessionDestination ? { position: sessionDestination, label: 'your destination', kind: 'place' } : null;
+      this.plan = sessionDestination ? { position: sessionDestination, label: t('your destination'), kind: 'place' } : null;
     }
     this.pendingPlan = null;
 
@@ -575,10 +581,10 @@ export class TripParkingController {
       };
       this.target = { kind: 'parking', parking };
       this.advisor.exclude(parking.id);
-      this.port?.setArrivalMessage(ARRIVED_PARKING);
+      this.port?.setArrivalMessage(t(ARRIVED_PARKING));
     } else {
       this.target = { kind: 'destination' };
-      this.port?.setArrivalMessage(ARRIVED_DESTINATION);
+      this.port?.setArrivalMessage(t(ARRIVED_DESTINATION));
     }
 
     // Warm up data near the destination now, not 2 km before it.
@@ -620,7 +626,7 @@ export class TripParkingController {
     this.clearRouteError();
     this.target = { kind: 'parking', parking };
     this.cancelQuery();
-    this.port?.setArrivalMessage(ARRIVED_PARKING);
+    this.port?.setArrivalMessage(t(ARRIVED_PARKING));
     if (announcement) this.port?.announce(`trip:go:${parking.id}`, announcement, { cooldownMs: 60_000 });
     this.publish();
     const ok = await this.navigateTo(parking.target);
@@ -629,8 +635,8 @@ export class TripParkingController {
       const at = this.progressNow();
       if (at) advisor.cancelAccept(at);
       this.target = previousTarget;
-      this.port?.setArrivalMessage(previousTarget.kind === 'parking' ? ARRIVED_PARKING : ARRIVED_DESTINATION);
-      this.error = 'Could not build a route to that parking.';
+      this.port?.setArrivalMessage(t(previousTarget.kind === 'parking' ? ARRIVED_PARKING : ARRIVED_DESTINATION));
+      this.error = t('Could not build a route to that parking.');
       this.routeErrorAtMs = this.clock();
       this.publish();
     }
@@ -718,7 +724,7 @@ export class TripParkingController {
       if (isAbortError(error) && this.abort !== controller) return;
       this.queried = true;
       this.routeErrorAtMs = null;
-      this.error = isAbortError(error) ? 'Parking search timed out.' : describeApiError(error);
+      this.error = isAbortError(error) ? t('Parking search timed out.') : describeApiError(error);
       const ingested = advisor.ingest([], { ...at, nowMs: this.clock() });
       if (this.target.kind === 'destination' && this.arrival === null) this.speak(ingested);
     } finally {
@@ -739,11 +745,11 @@ export class TripParkingController {
     for (const event of events) {
       switch (event.type) {
         case 'search_started':
-          this.port.announce('trip:search', 'Approaching your destination. Looking for parking nearby.', { cooldownMs: 10 * 60_000 });
+          this.port.announce('trip:search', t('Approaching your destination. Looking for parking nearby.'), { cooldownMs: 10 * 60_000 });
           break;
         case 'passed':
           if (announceRecommendations) {
-            this.port.announce(`trip:passed:${event.candidate.id}`, 'You passed the suggested parking.', { cooldownMs: 10 * 60_000 });
+            this.port.announce(`trip:passed:${event.candidate.id}`, t('You passed the suggested parking.'), { cooldownMs: 10 * 60_000 });
           }
           break;
         case 'recommended': {
@@ -753,17 +759,19 @@ export class TripParkingController {
           const tier = this.tierOf(candidate);
           const walk = walkPhrase(candidate.walkMetersToDestination);
           const text = tier === 'paid_fallback'
-            ? `No free parking found nearby. The closest paid parking is ${walk}.`
+            ? t('No free parking found nearby. The closest paid parking is {walk}.', { walk })
             : tier === 'unverified_free'
-              ? `${next ? 'Next option: possibly' : 'Possibly'} free parking, ${walk}. Not verified — check the signs.`
-              : `${next ? 'Next option: free' : 'Free'} parking found, ${walk}.`;
+              ? t(next
+                ? 'Next option: possibly free parking, {walk}. Not verified — check the signs.'
+                : 'Possibly free parking, {walk}. Not verified — check the signs.', { walk })
+              : t(next ? 'Next option: free parking found, {walk}.' : 'Free parking found, {walk}.', { walk });
           this.port.announce(`trip:rec:${candidate.id}`, text, { cooldownMs: 30 * 60_000, ...(next ? {} : parkingGap) });
           break;
         }
         case 'exhausted':
         case 'none_found':
           if (announceRecommendations) {
-            this.port.announce('trip:none', 'No suitable parking found near your destination yet.', { cooldownMs: 5 * 60_000 });
+            this.port.announce('trip:none', t('No suitable parking found near your destination yet.'), { cooldownMs: 5 * 60_000 });
           }
           break;
         default:

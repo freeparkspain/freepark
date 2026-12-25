@@ -12,6 +12,7 @@ A React Native (Expo) app + Node API that find parking in Málaga, Spain, say ho
 - **Zustand**: single flat store (`store/useParkingStore.ts`) for user settings (fee filter, unverified opt-in, min stay, voice), persisted to AsyncStorage. Map data lives in module caches in `hooks/useMapParkings.ts`.
 - **Data source**: `ParkingDataProvider` — FreePark API when `EXPO_PUBLIC_API_URL` is set (falls back to Overpass with a visible notice), else Overpass directly. A bundled, dated OSM snapshot (`data/osm/malaga-parking.json`, `services/parking/bundledParkings.ts`, built by `scripts/build_parking_snapshot.py`) is shown first and never overwrites newer live data.
 - **Map display**: user choice of zones / lines / P markers in the Map view sheet + type filter (`constants/mapDisplay.ts`, persisted); status colours in `constants/feeTheme.ts` (unknown = blue, free = green); control sizes in `constants/ui.ts`.
+- **Languages** (`i18n/`: en, ru, es, de, fr): every text a user sees or hears goes through `t('English text', params)` / `tn('{count} …', n)`. The English text IS the key; `text|context` separates two meanings. Add the text to all five files in `i18n/locales/` (tsc and `__tests__/i18n.test.ts` fail otherwise). Labels in `constants/` are typed `TextKey` and translated where shown, never at import time. `shared/` stays English; its sentences are recognised and translated by `i18n/dataText.ts` (a new sentence there needs a row, `__tests__/i18nDataText.test.ts` checks). Never let a translation promise more than the English (unknown/unverified is not "free"). Make labels wrap or shrink: German and Russian run longer.
 - **Apple Maps** (Expo Go on iOS): camera `zoom` is ignored there — always go through `useNavigationCamera` (zoom → altitude), never `animateCamera({ zoom })` directly.
 - **Routing**: `NavigationRepository` — Valhalla (`EXPO_PUBLIC_VALHALLA_URL`) or explicitly configured OSRM. No Google Directions.
 - **Trip logic**: pure `TripParkingAdvisor` + `TripParkingController` (outside React, `useSyncExternalStore`). All thresholds in `constants/tripParking.ts`.
@@ -28,6 +29,7 @@ A React Native (Expo) app + Node API that find parking in Málaga, Spain, say ho
 | `hooks/useMapParkings.ts` | Viewport fetch, cache, server/OSM dedupe |
 | `hooks/useNavigation.ts` | Navigation session, reroute, GPS watchdog, resume, `changeDestination` |
 | `hooks/useTripParking.ts` / `navigation/tripParkingController.ts` | Trip parking suggestions |
+| `i18n/index.ts`, `i18n/locales/*` | `t()` / `tn()` and the five dictionaries |
 | `utils/parkingFee.ts` | Fee info / tone / evaluation for a map parking |
 | `services/api/freeparkApi.ts` | Typed, validated API client |
 | `shared/parking/*.ts` | Model, OSM classifier, schedules, resolver, eligibility, ranking |

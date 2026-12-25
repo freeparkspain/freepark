@@ -1,3 +1,5 @@
+import { t } from '../../i18n';
+import { translateDataText } from '../../i18n/dataText';
 import {
   AlongRouteRequest,
   ApiErrorBody,
@@ -83,7 +85,7 @@ export class FreeParkApi {
 
   private async request(path: string, init: RequestInit, signal?: AbortSignal): Promise<unknown> {
     const base = this.options.baseUrl;
-    if (!base) throw new ApiError('not_configured', 'FreePark server is not configured (EXPO_PUBLIC_API_URL).');
+    if (!base) throw new ApiError('not_configured', t('FreePark server is not configured (EXPO_PUBLIC_API_URL).'));
 
     const controller = new AbortController();
     let timedOut = false;
@@ -104,8 +106,8 @@ export class FreeParkApi {
       });
     } catch {
       if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-      if (timedOut) throw new ApiError('timeout', 'The FreePark server did not answer in time.');
-      throw new ApiError('network', 'Cannot reach the FreePark server. Check your connection.');
+      if (timedOut) throw new ApiError('timeout', t('The FreePark server did not answer in time.'));
+      throw new ApiError('network', t('Cannot reach the FreePark server. Check your connection.'));
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
@@ -121,18 +123,18 @@ export class FreeParkApi {
       const error = (body ?? {}) as Partial<ApiErrorBody>;
       throw new ApiError(
         'http',
-        typeof error.message === 'string' ? error.message : `FreePark server error (${response.status}).`,
+        typeof error.message === 'string' ? translateDataText(error.message) : t('FreePark server error ({status}).', { status: response.status }),
         response.status,
         typeof error.error === 'string' ? error.error : null,
       );
     }
-    if (body === null) throw new ApiError('invalid_response', 'The FreePark server sent an invalid response.');
+    if (body === null) throw new ApiError('invalid_response', t('The FreePark server sent an invalid response.'));
     return body;
   }
 
   private parseList(json: unknown): ParkingListResponse {
     const parsed = parseParkingListResponse(json);
-    if (!parsed) throw new ApiError('invalid_response', 'The FreePark server sent an unexpected response.');
+    if (!parsed) throw new ApiError('invalid_response', t('The FreePark server sent an unexpected response.'));
     return parsed.response;
   }
 
@@ -161,7 +163,7 @@ export class FreeParkApi {
     const parsed = parseParkingDetailResponse(
       await this.request(`/parking/${encodeURIComponent(id)}`, { method: 'GET' }, signal),
     );
-    if (!parsed) throw new ApiError('invalid_response', 'The FreePark server sent an unexpected response.');
+    if (!parsed) throw new ApiError('invalid_response', t('The FreePark server sent an unexpected response.'));
     return parsed;
   }
 
@@ -169,7 +171,7 @@ export class FreeParkApi {
     const json = await this.request('/parking/reports', { method: 'POST', body: JSON.stringify(report) }, signal);
     const body = json as Partial<ReportResponse>;
     if (typeof body.id !== 'string' || body.status !== 'pending') {
-      throw new ApiError('invalid_response', 'The FreePark server sent an unexpected response.');
+      throw new ApiError('invalid_response', t('The FreePark server sent an unexpected response.'));
     }
     return { id: body.id, status: 'pending', message: typeof body.message === 'string' ? body.message : '' };
   }
@@ -180,8 +182,8 @@ export const freeParkApi = new FreeParkApi({ baseUrl: API_BASE_URL });
 /** Short, user-facing description of an API failure. */
 export function describeApiError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.kind === 'http' && error.status === 429) return 'Too many requests — please wait a moment.';
+    if (error.kind === 'http' && error.status === 429) return t('Too many requests — please wait a moment.');
     return error.message;
   }
-  return 'Something went wrong talking to the FreePark server.';
+  return t('Something went wrong talking to the FreePark server.');
 }

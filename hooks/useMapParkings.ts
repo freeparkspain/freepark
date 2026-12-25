@@ -28,7 +28,9 @@ import {
   pruneCoverage,
   redundantGarageDoorIds,
   validateParkingArray,
-} from '../services/cache/parkingCacheModel';
+} from '../services/cache/parkingCacheModel';
+import { t } from '../i18n';
+import { formatDay } from '../i18n/format';
 
 export type { OsmParking } from '../types/parking';
 
@@ -356,8 +358,8 @@ function mergeBundledArea(bbox: BBox4): BundledMerge | null {
 }
 
 function snapshotNotice(generatedAtMs: number): string {
-  const date = new Date(generatedAtMs).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  return `Saved map data from ${date} — live update unavailable.`;
+  const date = formatDay(new Date(generatedAtMs).toISOString().slice(0, 10));
+  return t('Saved map data from {date} — live update unavailable.', { date });
 }
 
 function cachedIn(bbox: BBox4): OsmParking[] {
@@ -637,7 +639,7 @@ export const useMapParkings = () => {
         } else if (err instanceof Error && err.message.includes('HTTP 429')) {
           cooldownUntil.current = Date.now() + COOLDOWN_MS;
           console.warn('[useMapParkings] 429 rate-limited — pausing 5 s');
-          setFetchError('Parking data server is busy — try again in a few seconds.');
+          setFetchError(t('Parking data server is busy — try again in a few seconds.'));
         } else if (err instanceof Error && err.name === 'OverpassUnavailableError') {
           // No public OSM server answered; cached parkings stay on the map.
           console.warn('[useMapParkings] OpenStreetMap servers unavailable:', err.message);
@@ -646,7 +648,7 @@ export const useMapParkings = () => {
           console.warn('[useMapParkings] fetch error:', err);
           setFetchError(err instanceof Error && err.name === 'ApiError'
             ? err.message
-            : 'Could not load parking data. Check your connection and try again.');
+            : t('Could not load parking data. Check your connection and try again.'));
         }
 
       } finally {

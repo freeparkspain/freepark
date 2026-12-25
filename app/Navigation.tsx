@@ -3,6 +3,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { MapScreen } from '../screens/MapScreen';
 import { ParkingDetailsScreen } from '../screens/ParkingDetailsScreen';
+import { t } from '../i18n';
 import { RootStackParamList } from '../types/parking';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -28,7 +29,7 @@ export const Navigation: React.FC = () => (
       <Stack.Screen
         name="ParkingDetails"
         component={ParkingDetailsScreen}
-        options={{ title: 'Hours & rules' }}
+        options={{ title: t('Hours & rules') }}
       />
     </Stack.Navigator>
   </NavigationContainer>

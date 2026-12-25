@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { FeeStatus } from '../shared/parking/model';
 import { ParkingTone, TONE_STYLES, toneForStatus } from '../constants/feeTheme';
 
@@ -11,6 +12,6 @@ const SIGN_CHECK_TONES: ReadonlySet<ParkingTone> = new Set<ParkingTone>(['likely
  */
 export function requestedTierText(status: FeeStatus): string {
   const tone = toneForStatus(status);
-  const label = TONE_STYLES[tone].label;
-  return SIGN_CHECK_TONES.has(tone) ? `${label} — check the signs` : label;
+  const label = t(TONE_STYLES[tone].label);
+  return SIGN_CHECK_TONES.has(tone) ? t('{status} — check the signs', { status: label }) : label;
 }

@@ -5,6 +5,9 @@
 // for a shop's customers. Unknown never
 // looks like free: the colours differ and the label always says "Fee unknown".
 
+// Labels are message keys (English) — show them through t().
+
+import type { TextKey } from '../i18n';
 import { AccessLevel, FeeStatus } from '../shared/parking/model';
 
 export type ParkingTone = 'free' | 'likely' | 'conditional' | 'paid' | 'unknown' | 'review' | 'customers';
@@ -17,7 +20,7 @@ export interface ToneStyle {
   /** Stronger fill for the selected zone. */
   selectedFill: string;
   glyph:  string;
-  label:  string;
+  label:  TextKey;
   /** Badge background / text for cards. */
   badgeBg:   string;
   badgeText: string;
@@ -90,10 +93,10 @@ export const FEE_FILTER_LABELS = {
 /** What each colour means, in the same words everywhere (Map view legend,
  *  the details screen's answer card). Never claims a space is available. */
 export interface ToneExplanation {
-  title:    string;
-  text:     string;
+  title:    TextKey;
+  text:     TextKey;
   /** Second sentence for statuses that must not be read as free. */
-  caution?: string;
+  caution?: TextKey;
 }
 
 export const TONE_EXPLANATIONS: Readonly<Record<ParkingTone, ToneExplanation>> = {
@@ -120,7 +123,7 @@ export const TONE_EXPLANATIONS: Readonly<Record<ParkingTone, ToneExplanation>> =
 
 /** A confirmed-free record whose confirmation no longer counts (stale or
  *  expired) — shown in the "not verified" style. */
-export const EXPIRED_CONFIRMATION_EXPLANATION =
+export const EXPIRED_CONFIRMATION_EXPLANATION: TextKey =
   'It was confirmed, but the confirmation has expired. Check the signs.';
 
 /** Legend order: free first, then the less certain and the paid ones. */
@@ -136,4 +139,4 @@ export const FEE_FILTER_SHORT_LABELS = {
 } as const;
 
 /** Pill label for the free filter with "Include unverified free" on. */
-export const FREE_WITH_UNVERIFIED_SHORT_LABEL = 'Free + unverified';
+export const FREE_WITH_UNVERIFIED_SHORT_LABEL: TextKey = 'Free + unverified';

@@ -263,6 +263,20 @@ Behaviour:
 
 All thresholds live in `constants/tripParking.ts`.
 
+## Languages
+
+`i18n/index.ts` holds the current language; `t()` looks an English text up in the
+dictionary of that language. `useAppLanguage` (App.tsx) resolves the setting
+(`auto` = phone language, else English), sets it before the first render and
+remounts the app when it changes, so no component subscribes to the language and
+the map reopens where it was. The picker is hidden during a trip.
+
+`shared/` is language-free for the server's sake: it explains its verdicts in
+English and the API sends those sentences. `i18n/dataText.ts` matches them against
+known patterns and translates them; anything unknown (a note from a source) is
+shown unchanged. Instructions come from Valhalla in the app's language
+(`directions_options.language`) or, with OSRM, from `instructionGenerator.ts`.
+
 ## Routing
 
 The app calls Valhalla `/route` directly (`EXPO_PUBLIC_VALHALLA_URL`); the API
