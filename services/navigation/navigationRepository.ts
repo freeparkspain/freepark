@@ -7,7 +7,7 @@ import {
   RoutingProvider,
   ValhallaConfig,
 } from '../../types/navigation';
-import { t } from '../../i18n';
+import { TextKey, t } from '../../i18n';
 import { OsrmApiService, OsrmHttpApiService } from './osrmApiService';
 import { mapOsrmToRoute } from './osrmMapper';
 import { ValhallaApiService, ValhallaHttpApiService } from './valhallaApiService';
@@ -93,10 +93,10 @@ export class ValhallaNavigationRepository implements NavigationRepository {
 
 /** Fails clearly instead of silently routing through some other service. */
 export class UnconfiguredNavigationRepository implements NavigationRepository {
-  constructor(private readonly reason: string) {}
+  constructor(private readonly reason: TextKey) {}
 
   async getRoute(): Promise<NavigationRoute> {
-    throw new NavigationError(this.reason, false);
+    throw new NavigationError(t(this.reason), false);
   }
 }
 
@@ -109,7 +109,7 @@ export function createDefaultNavigationRepository(
   if (provider === 'valhalla') {
     return valhallaConfig
       ? new ValhallaNavigationRepository(new ValhallaHttpApiService(valhallaConfig))
-      : new UnconfiguredNavigationRepository(t('Routing is not configured: set EXPO_PUBLIC_VALHALLA_URL.'));
+      : new UnconfiguredNavigationRepository('Routing is not configured: set EXPO_PUBLIC_VALHALLA_URL.');
   }
   return new OsrmNavigationRepository(new OsrmHttpApiService(osrmConfig));
 }

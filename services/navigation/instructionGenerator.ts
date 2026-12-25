@@ -120,7 +120,9 @@ export function generateInstruction(m: ManeuverInput): string {
 
     case 'continue':
       // "continue" + "uturn" is a real U-turn on the same road.
-      if (m.modifier === 'uturn') return along(t('Make a U-turn'), street);
+      if (m.modifier === 'uturn') {
+        return street ? t('{maneuver} onto {street}|U-turn', { maneuver: t('Make a U-turn'), street }) : t('Make a U-turn');
+      }
       return m.modifier && m.modifier !== 'straight'
         ? along(t(KEEP[sideOf(m.modifier)]), street)
         : along(t('Continue straight'), street);

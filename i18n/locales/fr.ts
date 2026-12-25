@@ -59,7 +59,7 @@ export const fr: Dictionary = {
   'Free now, until {time}': 'Gratuit maintenant, jusqu’à {time}',
   'Free now': 'Gratuit maintenant',
   'Free only until {time}': 'Gratuit seulement jusqu’à {time}',
-  'Free now, short stay only': 'Gratuit maintenant, courte durée',
+  'Free now, short stay only': 'Gratuit maintenant, courte durée seulement',
   'Paid now · free from {time}': 'Payant maintenant · gratuit dès {time}',
   'Paid now': 'Payant maintenant',
   'Closed now': 'Fermé maintenant',
@@ -204,7 +204,7 @@ export const fr: Dictionary = {
   'Unmute voice guidance': 'Activer la voix',
   'Mute voice guidance': 'Couper la voix',
   'End navigation': 'Arrêter la navigation',
-  'End': 'Fin',
+  'End': 'Quitter',
 
   // Parking card while driving
   '{distance} walk to destination': '{distance} à pied jusqu’à la destination',
@@ -253,7 +253,7 @@ export const fr: Dictionary = {
   'your destination': 'votre destination',
   'No other suitable parking found yet.': 'Aucun autre parking adapté pour l’instant.',
   'Could not build a route to that parking.': 'Impossible de calculer l’itinéraire vers ce parking.',
-  'Parking search timed out.': 'La recherche de parking a expiré.',
+  'Parking search timed out.': 'La recherche de parking a pris trop de temps.',
 
   // Voice settings and spoken phrases
   'Voice guidance': 'Guidage vocal',
@@ -291,6 +291,7 @@ export const fr: Dictionary = {
 
   // Turn instructions
   '{maneuver} onto {street}': '{maneuver} sur {street}',
+  '{maneuver} onto {street}|U-turn': '{maneuver} sur {street}',
   '{maneuver} onto {street}|along': '{maneuver} sur {street}',
   'Turn left': 'Tournez à gauche',
   'Turn right': 'Tournez à droite',
@@ -368,8 +369,8 @@ export const fr: Dictionary = {
   'Showing the first parkings found here — zoom in to see all.': 'Seuls les premiers parkings sont affichés — zoomez pour les voir tous.',
   'FreePark server unavailable — showing OpenStreetMap data directly (not verified).': 'Serveur FreePark indisponible — données OpenStreetMap affichées directement (non vérifiées).',
   'No FreePark server configured — suggestions use OpenStreetMap data.': 'Aucun serveur FreePark configuré — suggestions basées sur OpenStreetMap.',
-  'OpenStreetMap servers did not answer, so only parkings already loaded on this phone were checked.': 'Les serveurs OpenStreetMap n’ont pas répondu : seuls les parkings déjà chargés ont été vérifiés.',
-  'FreePark server timed out — suggestions use parkings loaded on this device (unverified).': 'Le serveur FreePark a expiré — suggestions basées sur les parkings chargés (non vérifiés).',
+  'OpenStreetMap servers did not answer, so only parkings already loaded on this phone were checked.': 'Les serveurs OpenStreetMap n’ont pas répondu : la recherche s’est limitée aux parkings déjà chargés sur ce téléphone.',
+  'FreePark server timed out — suggestions use parkings loaded on this device (unverified).': 'Le serveur FreePark n’a pas répondu à temps — suggestions basées sur les parkings chargés (non vérifiés).',
   'FreePark server unavailable — suggestions use parkings loaded on this device (unverified).': 'Serveur FreePark indisponible — suggestions basées sur les parkings chargés (non vérifiés).',
   'FreePark server is not configured (EXPO_PUBLIC_API_URL).': 'Le serveur FreePark n’est pas configuré (EXPO_PUBLIC_API_URL).',
   'The FreePark server did not answer in time.': 'Le serveur FreePark n’a pas répondu à temps.',
@@ -443,16 +444,16 @@ export const fr: Dictionary = {
 
   // Sentences written by shared/ and the server (see i18n/dataText.ts)
   'No source states the fee.': 'Aucune source n’indique le tarif.',
-  'Paid, except free: {schedule}': 'Payant, sauf (gratuit) : {schedule}',
+  'Paid, except free: {schedule}': 'Payant. Gratuit seulement : {schedule}',
   'Paid.': 'Payant.',
-  'Free, except paid: {schedule}': 'Gratuit, sauf (payant) : {schedule}',
+  'Free, except paid: {schedule}': 'Gratuit. Payant à ces horaires : {schedule}',
   'Free.': 'Gratuit.',
   'Free: {schedule}': 'Gratuit : {schedule}',
   'Paid: {schedule}': 'Payant : {schedule}',
   'Other times: not stated.': 'Autres heures : non précisé.',
   'The fee changes at certain times, but the exact schedule is not known.': 'Le tarif change à certaines heures, mais les horaires exacts sont inconnus.',
-  'Permit holders only': 'Titulaires d’un permis uniquement',
-  'Residents only (permit)': 'Résidents uniquement (permis)',
+  'Permit holders only': 'Uniquement avec autorisation de stationnement',
+  'Residents only (permit)': 'Résidents uniquement (carte de stationnement résident)',
   'Private — not open to the public': 'Privé — non ouvert au public',
   'No parking allowed': 'Stationnement interdit',
   'Sources disagree about this parking — not shown as free until reviewed.': 'Les sources se contredisent — non affiché comme gratuit avant vérification.',
@@ -513,6 +514,19 @@ export const fr: Dictionary = {
   'Too many requests — retry in {seconds} s.': 'Trop de requêtes — réessayez dans {seconds} s.',
   'Too many reports — please try again later.': 'Trop de signalements — réessayez plus tard.',
   'Something went wrong.': 'Un problème est survenu.',
+  'User report: free (signs checked on site)': 'Signalement : gratuit (panneaux vérifiés sur place)',
+  'User report: paid (signs checked on site)': 'Signalement : payant (panneaux vérifiés sur place)',
+  'User report: paid only at some times': 'Signalement : payant à certaines heures seulement',
+  'User report: access is restricted': 'Signalement : accès restreint',
+  'User report: this parking no longer exists': 'Signalement : ce parking n’existe plus',
+  'Málaga open data: {count} public rotation (pay-per-time) spaces': 'Données ouvertes de Málaga : {count} places en rotation (paiement au temps)',
+  'Málaga open data: rotation (pay-per-time) car park': 'Données ouvertes de Málaga : parking en rotation (paiement au temps)',
+  'Málaga open data: {count} resident (permit) spaces': 'Données ouvertes de Málaga : {count} places pour résidents (sur autorisation)',
+  'Málaga open data: car park with resident (permit) spaces': 'Données ouvertes de Málaga : parking avec places pour résidents (sur autorisation)',
+  '{count} public rotation (pay-per-time) spaces': '{count} places en rotation (paiement au temps)',
+  'also offers rotation (pay-per-time) spaces': 'propose aussi des places en rotation (paiement au temps)',
+  'Dataset text: "{value}"': 'Texte de la source : « {value} »',
+  'You already reported this parking in the last 24 hours.': 'Vous avez déjà signalé ce parking au cours des dernières 24 heures.',
   'Moderator: {value}': 'Modérateur : {value}',
 
   // Words inside those sentences
@@ -521,7 +535,7 @@ export const fr: Dictionary = {
   'paid only at some times': 'payant seulement à certaines heures',
   'unknown': 'inconnu',
   'customers': 'clients',
-  'permit': 'permis',
+  'permit': 'sur autorisation',
   'residents': 'résidents',
   'private': 'privé',
   'no|access': 'interdit',
@@ -529,5 +543,6 @@ export const fr: Dictionary = {
   'max': 'max.',
   'limit stated as "{value}"': 'limite indiquée : « {value} »',
   'public holidays': 'jours fériés',
+  'open': 'ouvert',
   'closed': 'fermé',
 };

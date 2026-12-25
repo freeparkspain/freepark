@@ -28,7 +28,7 @@ import {
   pruneCoverage,
   redundantGarageDoorIds,
   validateParkingArray,
-} from '../services/cache/parkingCacheModel';
+} from '../services/cache/parkingCacheModel';
 import { t } from '../i18n';
 import { formatDay } from '../i18n/format';
 

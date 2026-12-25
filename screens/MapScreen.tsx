@@ -263,8 +263,12 @@ function parkingAccessLabel(source: ParkingAccessSource): string {
   }
 }
 
+/** Globe on the layers button: small, the button itself is the tap target. */
+const LANGUAGE_BADGE_ICON_SIZE = 12;
+
 // Where the user was looking when the screen went away. A change of language
-// draws the whole app again: the map then opens at the same place.
+// draws the whole app again: the map then opens at the same place. Written as
+// the map moves — the new screen reads it before the old one is cleaned up.
 let lastSeenRegion: Region | null = null;
 
 export const MapScreen: React.FC = () => {
@@ -1016,6 +1020,7 @@ export const MapScreen: React.FC = () => {
     // "Search Parking" button (see handleSearchParking). This is what stops the
     // constant Overpass churn that drove the jank/crashes during browsing.
     lastRegionRef.current = region;
+    if (!navActive) lastSeenRegion = region;
     if (details?.isGesture === true) userMovedMapRef.current = true;
     // Apple Maps: learn its altitude ↔ zoom ratio from the flat browsing map,
     // so the navigator can zoom in like Google Maps (see useNavigationCamera).
@@ -1051,7 +1056,6 @@ export const MapScreen: React.FC = () => {
 
   useEffect(() => () => {
     if (autoSearchTimerRef.current) clearTimeout(autoSearchTimerRef.current);
-    lastSeenRegion = lastRegionRef.current;
   }, []);
 
   // Opened again at an earlier place: draw its parkings without a map move.
@@ -1618,11 +1622,11 @@ export const MapScreen: React.FC = () => {
       return;
     }
     if (place.kind === 'search') {
-      handleLocationSelect(place.latitude, place.longitude, place.title);
+      handleLocationSelect(place.latitude, place.longitude, localizeSavedLabel(place.title));
       return;
     }
     // A pin keeps its saved title — no new reverse-geocoding.
-    dropPinAt(place.latitude, place.longitude, place.title, false);
+    dropPinAt(place.latitude, place.longitude, localizeSavedLabel(place.title), false);
     mapRef.current?.animateToRegion(
       { latitude: place.latitude, longitude: place.longitude, latitudeDelta: PLACE_FOCUS_DELTA, longitudeDelta: PLACE_FOCUS_DELTA },
       PLACE_FLY_MS,
@@ -1920,6 +1924,10 @@ export const MapScreen: React.FC = () => {
             accessibilityLabel={t('Map view: zones, lines or P markers, colour legend and language')}
           >
             <AppIcon name="layers-outline" size={ROUND_BUTTON_ICON_SIZE} color="#0878F9" />
+            {/* The language is chosen here too: a globe is understood in any language. */}
+            <View style={styles.languageBadge} pointerEvents="none">
+              <AppIcon name="globe-outline" size={LANGUAGE_BADGE_ICON_SIZE} color="#FFFFFF" />
+            </View>
           </TouchableOpacity>
 
           {parkedCar && (
@@ -2018,7 +2026,8 @@ export const MapScreen: React.FC = () => {
         </>
       )}
 
-      {/* A new language draws the app again, so it is offered only between trips. */}
+      {/* A new language draws the app again (an open place card closes), so it is
+          not offered during a trip. */}
       <MapViewSheet
         visible={mapViewOpen}
         onClose={() => setMapViewOpen(false)}
@@ -2237,6 +2246,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
   },
   mapViewButton: { zIndex: 70 },
+  languageBadge: {
+    position: "absolute", right: -2, bottom: -2, padding: 2, borderRadius: LANGUAGE_BADGE_ICON_SIZE,
+    backgroundColor: "#0878F9", borderWidth: 1.5, borderColor: "#FFFFFF",
+  },
   parkedCarButton: { left: SCREEN_GUTTER, right: undefined, zIndex: 70 },
   nearMeButton: {
     position: "absolute",

@@ -104,7 +104,7 @@ describe('sentences of the parking rules', () => {
   it('free and paid are never swapped', () => {
     setLanguage('ru');
     expect(describeFeeRule({ base: 'paid', overrides: [{ claim: 'free', schedule: 'Mo-Fr 14:00-16:00' }], unresolvedVariation: false }).map(translateDataText))
-      .toEqual(['Платно, кроме (бесплатно): Пн–Пт 14:00–16:00']);
+      .toEqual(['Платно. Бесплатно только: Пн–Пт 14:00–16:00']);
     expect(translateDataText('Paid at 11:30; free from 14:00.')).toBe('В 11:30 платно; бесплатно с 14:00.');
     expect(translateDataText('3 recent user reports say this parking is paid (awaiting moderation).'))
       .toBe('Недавние сообщения пользователей (3): платно (ждут модерации).');
@@ -120,6 +120,16 @@ describe('sentences of the parking rules', () => {
     setLanguage('es');
     expect(translateDataParagraph('New user report received. Paid according to OpenStreetMap.'))
       .toBe('Nuevo aviso de un usuario. De pago según OpenStreetMap.');
+    // An open value must not swallow the sentences after it, the caution least of all.
+    setLanguage('ru');
+    const caution = 'Free according to OpenStreetMap, but not independently verified — check signs on site.';
+    expect(matchDataText(caution)).not.toBeNull();
+    expect(translateDataParagraph(`Import run 12 from OpenStreetMap. ${caution}`))
+      .toBe(`Загрузка данных 12 из OpenStreetMap. ${translateDataText(caution)}`);
+    expect(translateDataParagraph(`Moderator decision: seen the sign ${caution}`)).toContain('Решение модератора');
+    const disputed = 'Sources disagree about the fee — the status needs review. Check signs on site.';
+    expect(translateDataParagraph(`New user report received. ${disputed} OpenStreetMap: free Ayuntamiento de Málaga: paid`))
+      .toBe(`${translateDataText('New user report received.')} ${translateDataText(disputed)} OpenStreetMap: бесплатно Ayuntamiento de Málaga: платно`);
   });
 });
 
@@ -129,6 +139,12 @@ describe('schedules, limits and access', () => {
     expect(translateSchedule(humanizeSchedule('Mo-Fr 09:00-20:00; Sa off; PH off'))).toBe('Mo–Fr 09:00–20:00; Sa geschlossen; Feiertage geschlossen');
     setLanguage('fr');
     expect(translateSchedule(humanizeSchedule('Tu,We 09:00-14:00'))).toBe('mar, mer 09:00–14:00');
+  });
+
+  it('tells Tuesday from March in Spanish and keeps quoted text', () => {
+    setLanguage('es');
+    expect(translateSchedule('Tue 09:00–14:00; Mar–Oct')).toBe('mar 09:00–14:00; marzo–oct');
+    expect(translateMaxStay('limit stated as "2 h Sat"')).toContain('2 h Sat');
   });
 
   it('translates every form of a maximum stay', () => {

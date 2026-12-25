@@ -5,6 +5,7 @@ import { ALL_DICTIONARIES, TextKey, englishText, t } from '../i18n';
 // pin") rather than a real name, show it in the language used now.
 const OWN_LABELS: readonly TextKey[] = [
   'Parking', 'Street parking', 'Underground garage', 'Multi-storey car park', 'Garage', 'Car park', 'Dropped pin',
+  'your destination',
 ];
 
 let keyByLabel: Map<string, TextKey> | null = null;

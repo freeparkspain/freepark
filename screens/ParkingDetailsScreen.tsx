@@ -449,7 +449,7 @@ export const ParkingDetailsScreen: React.FC = () => {
                   <InfoRow
                     key={`${entry.changedAt}-${entry.newStatus}`}
                     icon="git-commit-outline"
-                    label={`${formatDate(entry.changedAt)} · ${entry.actor}`}
+                    label={formatDate(entry.changedAt)}
                     value={`${statusChangeText(entry.oldStatus, entry.newStatus)}. ${translateDataParagraph(entry.reason)}`}
                   />
                 ))}

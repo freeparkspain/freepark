@@ -81,6 +81,19 @@ const DATA_TEXTS: readonly TextKey[] = [
   'Too many requests — retry in {seconds} s.',
   'Too many reports — please try again later.',
   'Something went wrong.',
+  'User report: free (signs checked on site)',
+  'User report: paid (signs checked on site)',
+  'User report: paid only at some times',
+  'User report: access is restricted',
+  'User report: this parking no longer exists',
+  'Málaga open data: {count} public rotation (pay-per-time) spaces',
+  'Málaga open data: rotation (pay-per-time) car park',
+  'Málaga open data: {count} resident (permit) spaces',
+  'Málaga open data: car park with resident (permit) spaces',
+  '{count} public rotation (pay-per-time) spaces',
+  'also offers rotation (pay-per-time) spaces',
+  'Dataset text: "{value}"',
+  'You already reported this parking in the last 24 hours.',
   'Moderator: {value}',
   // Also used by the screens themselves.
   'Customers only',
@@ -99,7 +112,8 @@ const DAY_NAMES: Readonly<Record<ScheduleLanguage, readonly string[]>> = {
 };
 const MONTH_NAMES: Readonly<Record<ScheduleLanguage, readonly string[]>> = {
   ru: ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
-  es: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+  // "marzo" in full: "mar" is Tuesday.
+  es: ['ene', 'feb', 'marzo', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
   de: ['Jan', 'Feb', 'März', 'Apr', 'Mai', 'Juni', 'Juli', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
   fr: ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'],
 };
@@ -112,6 +126,7 @@ export function translateSchedule(text: string): string {
   return text
     .replace(/\bpublic holidays\b/g, () => t('public holidays'))
     .replace(/\bclosed\b/g, () => t('closed'))
+    .replace(/\bopen\b/g, () => t('open'))
     .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (day) => DAY_NAMES[language][DAYS.indexOf(day)])
     .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, (month) => MONTH_NAMES[language][MONTHS.indexOf(month)]);
 }
@@ -145,6 +160,8 @@ const PARAM_PATTERN: Readonly<Record<string, string>> = {
   time:  '(\\d{1,2}:\\d{2})',
   until: '(\\d{1,2}:\\d{2})',
 };
+
+const SOURCE_PARAMS: ReadonlySet<string> = new Set(['names', 'confirming']);
 
 function translateParam(name: string, value: string): string {
   switch (name) {
@@ -195,6 +212,8 @@ export function matchDataText(text: string): string | null {
   for (const { key, regex, params } of allMatchers()) {
     const match = regex.exec(text);
     if (!match) continue;
+    // A source name never holds another "name: claim" or a second sentence.
+    if (params.some((name, index) => SOURCE_PARAMS.has(name) && /: |\. /.test(match[index + 1]))) continue;
     const values: Record<string, string> = {};
     params.forEach((name, index) => { values[name] = translateParam(name, match[index + 1]); });
     return t(key, values);
@@ -210,16 +229,38 @@ export function translateDataText(text: string): string {
 /** Several sentences in one string (status history of the server). */
 export function translateDataParagraph(text: string): string {
   if (getLanguage() === 'en') return text;
-  return matchDataText(text) ?? text
-    .split('. ')
-    .map((part, index, all) => translateDataText(index < all.length - 1 ? `${part}.` : part))
-    .join(' ');
+  const pieces = text.split('. ').map((part, index, all) => (index < all.length - 1 ? `${part}.` : part));
+  const translated: string[] = [];
+  let start = 0;
+  while (start < pieces.length) {
+    // One text of the rules may hold several sentences: try the longest first,
+    // but only as fixed text — "{value}" must not swallow the next sentence.
+    let end = pieces.length;
+    while (end > start + 1 && !FIXED_TEXTS.has(pieces.slice(start, end).join(' '))) end -= 1;
+    const sentence = pieces.slice(start, end).join(' ');
+    translated.push(matchDataText(sentence) ?? translateClaimList(sentence));
+    start = end;
+  }
+  return translated.join(' ');
 }
+
+/** 'OpenStreetMap: free Ayuntamiento de Málaga: paid' — conflicts of a history entry. */
+function translateClaimList(text: string): string {
+  const CLAIM_PAIR = /([^:]+): (free|paid only at some times|paid|unknown)(?= |$)/g;
+  return text.replace(CLAIM_PAIR, '') === '' ? text.replace(CLAIM_PAIR, (pair) => {
+    const lead = /^ */.exec(pair)?.[0] ?? '';
+    return lead + translateDataText(pair.slice(lead.length));
+  }) : text;
+}
+
+const FIXED_TEXTS: ReadonlySet<string> = new Set(DATA_TEXTS.filter((key) => !key.includes('{')));
 
 /** describeMaxStay(): 'max 2 h (Mon–Fri 09:00–14:00); limit stated as "x"'. */
 export function translateMaxStay(text: string): string {
   if (getLanguage() === 'en') return text;
-  return translateSchedule(text
-    .replace(/\bmax (\d+(?:\.\d+)? (?:h|min))(?=$|;| \()/g, (_, duration: string) => `${t('max')} ${translateDuration(duration)}`)
-    .replace(/limit stated as "([^"]*)"/g, (_, value: string) => t('limit stated as "{value}"', { value })));
+  // The source's own words in quotes stay as they are.
+  const quoted = /^(.*?)(?:(; )?limit stated as "(.*)")?$/.exec(text);
+  const limits = translateSchedule((quoted?.[1] ?? text)
+    .replace(/\bmax (\d+(?:\.\d+)? (?:h|min))(?=$|;| \()/g, (_, duration: string) => `${t('max')} ${translateDuration(duration)}`));
+  return quoted?.[3] === undefined ? limits : `${limits}${quoted[2] ?? ''}${t('limit stated as "{value}"', { value: quoted[3] })}`;
 }

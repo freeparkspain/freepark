@@ -10,7 +10,7 @@ import { BBox, LatLng, OsmParking } from '../../types/parking';
 import { parkingName } from '../../utils/parking';
 import { evaluateParking, sourceLine } from '../../utils/parkingFee';
 import { ApiError, FreeParkApi, isAbortError } from '../api/freeparkApi';
-import { dtoToParking } from './parkingDataProvider';
+import { dtoToParking } from './parkingDataProvider';
 import { TextKey, t } from '../../i18n';
 
 // ─── Where trip recommendations come from ────────────────────────────────────

@@ -2,7 +2,7 @@ import { ParkingDto } from '../../shared/api/contract';
 import { BBox, OsmParking } from '../../types/parking';
 import { fetchParkingData } from '../overpassService';
 import { ApiError, FreeParkApi, freeParkApi, isAbortError } from '../api/freeparkApi';
-import { API_VIEWPORT_LIMIT } from '../../constants/api';
+import { API_VIEWPORT_LIMIT } from '../../constants/api';
 import { t } from '../../i18n';
 
 // ─── ParkingDataProvider ──────────────────────────────────────────────────────

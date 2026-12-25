@@ -41,7 +41,7 @@ import {
   parseOsmCoordinate,
   parseOsmElement,
   relationOuterRing,
-} from '../shared/osm/elements';
+} from '../shared/osm/elements';
 import { t } from '../i18n';
 
 // ─── Mirror pools ─────────────────────────────────────────────────────────────
