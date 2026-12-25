@@ -10,6 +10,7 @@ import { RecentPlace, RecentPlaceInput } from '../types/recentPlaces';
 import {
   addRecentPlace as withRecentPlace, makeRecentPlace, removeRecentPlace as withoutRecentPlace, sanitizeRecentPlaces,
 } from '../utils/recentPlaces';
+import { LanguageSetting, isLanguageSetting } from '../i18n/languages';
 import spotsData from '../data/parkingSpots.json';
 
 // Single flat store. Map data itself lives in hooks/useMapParkings (module
@@ -41,6 +42,8 @@ interface ParkingState {
   /** Places the user chose (searched address, dropped pin, parking), newest
    *  first. Never holds a fee status — that would go stale. */
   recentPlaces: RecentPlace[];
+  /** Language of texts and voice; 'auto' follows the phone. */
+  language: LanguageSetting;
   setSelectedSpot: (spot: ParkingSpot | null) => void;
   setFeeFilter: (filter: FeeFilter) => void;
   setIncludeUnverifiedFree: (include: boolean) => void;
@@ -55,6 +58,7 @@ interface ParkingState {
   addRecentPlace: (place: RecentPlaceInput) => void;
   removeRecentPlace: (id: string) => void;
   clearRecentPlaces: () => void;
+  setLanguage: (language: LanguageSetting) => void;
 }
 
 export interface ParkedCar {
@@ -77,7 +81,7 @@ export function isParkedCar(value: unknown): value is ParkedCar {
 type PersistedSettings = Pick<
   ParkingState,
   | 'feeFilter' | 'includeUnverifiedFree' | 'minStayMinutes' | 'voiceEnabled' | 'parkingVoiceEnabled'
-  | 'mapDisplay' | 'hiddenKinds' | 'parkedCar' | 'recentPlaces'
+  | 'mapDisplay' | 'hiddenKinds' | 'parkedCar' | 'recentPlaces' | 'language'
 >;
 
 /** Hidden kinds after toggling one — never all of them. Pure, for tests. */
@@ -104,6 +108,7 @@ export const useParkingStore = create<ParkingState>()(
       hiddenKinds: [],
       parkedCar: null,
       recentPlaces: [],
+      language: 'auto',
       setSelectedSpot: (spot) => set({ selectedSpot: spot }),
       setFeeFilter: (feeFilter) => set({ feeFilter }),
       setIncludeUnverifiedFree: (includeUnverifiedFree) => set({ includeUnverifiedFree }),
@@ -120,6 +125,7 @@ export const useParkingStore = create<ParkingState>()(
       },
       removeRecentPlace: (id) => set((state) => ({ recentPlaces: withoutRecentPlace(state.recentPlaces, id) })),
       clearRecentPlaces: () => set({ recentPlaces: [] }),
+      setLanguage: (language) => set({ language }),
     }),
     {
       name: 'freepark-settings-v1',
@@ -134,6 +140,7 @@ export const useParkingStore = create<ParkingState>()(
         hiddenKinds: state.hiddenKinds,
         parkedCar: state.parkedCar,
         recentPlaces: state.recentPlaces,
+        language: state.language,
       }),
       merge: mergePersistedSettings,
     },
@@ -156,6 +163,7 @@ export function mergePersistedSettings<T extends ParkingState>(persisted: unknow
     hiddenKinds: sanitizeHiddenKinds(saved.hiddenKinds) ?? current.hiddenKinds,
     parkedCar: isParkedCar(saved.parkedCar) ? saved.parkedCar : null,
     recentPlaces: sanitizeRecentPlaces(saved.recentPlaces) ?? current.recentPlaces,
+    language: isLanguageSetting(saved.language) ? saved.language : current.language,
   };
 }
 
