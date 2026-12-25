@@ -1,5 +1,7 @@
 import { BBox, LatLng, OsmParking } from '../../types/parking';
 import { isResolvedFeeInfo } from '../../shared/api/validate';
+import { ParsedOsmElement } from '../../shared/osm/elements';
+import { isParkingEntrance, standaloneGarageEntrances } from '../../shared/osm/entrances';
 
 // 3: earlier versions could store "area loaded, no parkings" for areas whose
 // request had failed on the server, and dropped customer car parks.
@@ -25,6 +27,47 @@ export const MAX_COVERAGE_RECTS = 64;
 export const MAX_CACHE_JSON_CHARS = 2_000_000;
 
 const MAX_GEOMETRY_POINTS = 10_000;
+
+function isGarageDoor(parking: OsmParking): boolean {
+  return parking.dataSource !== 'backend' && isParkingEntrance(parking.tags);
+}
+
+function asOsmElement(parking: OsmParking): ParsedOsmElement {
+  const osmId = parking.osmRef ?? parking.id;
+  return {
+    osmId,
+    type: osmId.startsWith('n') ? 'node' : osmId.startsWith('r') ? 'relation' : 'way',
+    position: parking.position,
+    polygon: parking.polygon,
+    polyline: parking.polyline,
+    tags: parking.tags,
+    timestamp: null,
+    version: null,
+  };
+}
+
+/**
+ * Cached garage doors that must go. Each response only knows its own area, so a
+ * door loaded alone can later turn out to belong to a garage (or to another
+ * door) loaded with the next area: one garage would show as two pins.
+ * `loaded` = a complete OpenStreetMap response; a door inside its area that it
+ * does not contain was judged there (represented, private or deleted). Pure.
+ */
+export function redundantGarageDoorIds(
+  cached: Iterable<OsmParking>,
+  loaded: { area: BBox; ids: ReadonlySet<string> } | null = null,
+): string[] {
+  const doors: OsmParking[] = [];
+  const others: OsmParking[] = [];
+  for (const parking of cached) (isGarageDoor(parking) ? doors : others).push(parking);
+  if (doors.length === 0) return [];
+  const judgedAway = (door: OsmParking) => !!loaded && !loaded.ids.has(door.id)
+    && door.position.latitude >= loaded.area.south && door.position.latitude <= loaded.area.north
+    && door.position.longitude >= loaded.area.west && door.position.longitude <= loaded.area.east;
+  const candidates = doors.filter((door) => !judgedAway(door)).map(asOsmElement);
+  const kept = new Set(standaloneGarageEntrances(candidates, others.map(asOsmElement)).map((door) => door.osmId));
+  return doors.filter((door) => !kept.has(door.osmRef ?? door.id)).map((door) => door.id);
+}
 
 export interface ParkingCacheEntry {
   parking: OsmParking;

@@ -26,6 +26,7 @@ import {
   planMemoryEviction,
   restoredEntryWins,
   pruneCoverage,
+  redundantGarageDoorIds,
   validateParkingArray,
 } from '../services/cache/parkingCacheModel';
 
@@ -170,6 +171,8 @@ interface MergeOptions {
   bundled?: boolean;
   /** Area the items were loaded for — eviction anchor before any viewport is known. */
   area?: BBox4;
+  /** `items` is everything OpenStreetMap has in `area` (live and not cut off). */
+  completeOsmArea?: boolean;
 }
 
 /** Upsert fresh provider data while preserving optional geometry already loaded. */
@@ -205,6 +208,13 @@ function mergeIntoCache(
     else bundledIds.delete(parking.id);
     batchIds.add(parking.id);
     changed++;
+  }
+
+  // One garage = one pin, also when its doors came with different areas.
+  const loaded = options.completeOsmArea && options.area ? { area: options.area, ids: batchIds } : null;
+  for (const id of redundantGarageDoorIds(allParkings.values(), loaded)) {
+    deleteCached(id);
+    batchIds.delete(id);
   }
 
   const evictedIds = enforceMemoryLimit(batchIds, options.area ? bboxCentre(options.area) : null);
@@ -379,7 +389,9 @@ export async function loadAreaIntoCache(bbox: BBox, signal?: AbortSignal): Promi
   if (signal?.aborted || generation !== cacheGeneration) return [];
   const validated = validateParkingArray(result.items as unknown);
   const items = validated.items.map(withNormalizedGeometry);
-  const merged = mergeIntoCache(items, { area: bbox });
+  const merged = mergeIntoCache(items, {
+    area: bbox, completeOsmArea: result.origin === 'osm' && !result.truncated,
+  });
   const preferredOrigin = !freeParkApi.configured || result.origin === 'backend';
   if (merged.evictedFromBatch === 0 && preferredOrigin && !result.truncated) recordCoverage(bbox, true);
   persistCache();
@@ -591,7 +603,9 @@ export const useMapParkings = () => {
         }
         console.log(`[useMapParkings] received ${validated.items.length} elements from API`);
 
-        const merged = mergeIntoCache(validated.items.map(withNormalizedGeometry), { area: newBox });
+        const merged = mergeIntoCache(validated.items.map(withNormalizedGeometry), {
+          area: newBox, completeOsmArea: result.origin === 'osm' && !result.truncated,
+        });
         console.log(
           `[useMapParkings] +${merged.added} new, ${merged.changed} refreshed` +
           `  |  ${allParkings.size} total in session cache`,

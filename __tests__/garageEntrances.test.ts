@@ -1,5 +1,6 @@
 import { ParsedOsmElement, overpassRuntimeError } from '../shared/osm/elements';
 import { isPublicGarageEntrance, standaloneGarageEntrances } from '../shared/osm/entrances';
+import { redundantGarageDoorIds } from '../services/cache/parkingCacheModel';
 import { parseOverpassData } from '../services/overpassService';
 import { evaluateParking, parkingMatchesFilter, parkingTone, verdictLine } from '../utils/parkingFee';
 import { matchesFeeFilter } from '../shared/parking/eligibility';
@@ -58,6 +59,44 @@ describe('garages mapped only by their entrance', () => {
   it('several doors of one garage give one parking', () => {
     const doors = [entrance('n1', { name: 'Centro' }), entrance('n2', { name: 'Centro' }, 200), entrance('n3', { fee: 'yes' }, 30)];
     expect(ids(standaloneGarageEntrances(doors, []))).toEqual(['n1']);
+  });
+});
+
+describe('garage doors loaded with different map areas', () => {
+  const load = (nodes: { id: number; north: number; tags: Record<string, string> }[]) => parseOverpassData({
+    elements: nodes.map(({ id, north, tags }) => ({ type: 'node', id, lat: metersNorth(north), lon: LON, tags })),
+  });
+  const door = (id: number, north: number, tags: Record<string, string> = {}) =>
+    ({ id, north, tags: { amenity: 'parking_entrance', name: 'Centro', ...tags } });
+  const area = { south: metersNorth(-500), north: metersNorth(500), west: LON - 0.01, east: LON + 0.01 };
+  const idSet = (items: { id: string }[]) => new Set(items.map((item) => item.id));
+
+  it('two doors of one garage leave one pin', () => {
+    const first = load([door(2, 200)]);
+    const second = load([door(1, 0), door(2, 200)]);
+    expect(second.map((p) => p.id)).toEqual(['n1']);
+    const cached = [...first, ...second];
+    expect(redundantGarageDoorIds(cached)).toEqual(['n1']);
+    expect(redundantGarageDoorIds(cached, { area, ids: idSet(second) })).toEqual(['n2']);
+  });
+
+  it('the door goes when its car park loads later', () => {
+    const cached = [...load([door(2, 40)]), ...load([{ id: 9, north: 0, tags: { amenity: 'parking' } }])];
+    expect(redundantGarageDoorIds(cached)).toEqual(['n2']);
+  });
+
+  it('the door of a private car park goes although that car park is never cached', () => {
+    const first = load([door(2, 40)]);
+    const second = load([door(2, 40), { id: 9, north: 0, tags: { amenity: 'parking', access: 'private' } }]);
+    expect(second).toEqual([]);
+    expect(redundantGarageDoorIds(first, { area, ids: idSet(second) })).toEqual(['n2']);
+  });
+
+  it('keeps separate garages, doors outside the area and server records', () => {
+    const cached = load([door(1, 0), door(2, 900, { name: 'Otro' })]);
+    expect(redundantGarageDoorIds(cached, { area, ids: new Set(['n1']) })).toEqual([]);
+    const server = load([door(3, 5)]).map((p) => ({ ...p, id: 'uuid', osmRef: 'n3', dataSource: 'backend' as const }));
+    expect(redundantGarageDoorIds(server, { area, ids: new Set() })).toEqual([]);
   });
 });
 
